@@ -505,7 +505,133 @@ html[data-theme="dark"] .empty-chat .illustration { background: linear-gradient(
 }
 .btn-secondary:hover { background: var(--primary-soft); border-color: var(--blue-300); }
 
-/* P2P code block */
+/* Код дружбы */
+.friend-code-box {
+    background: linear-gradient(135deg, var(--primary-soft), rgba(96,165,250,.08));
+    border: 2px dashed var(--blue-300);
+    border-radius: 14px;
+    padding: 1.1rem;
+    text-align: center;
+    margin-bottom: 1rem;
+    position: relative;
+}
+html[data-theme="dark"] .friend-code-box {
+    background: linear-gradient(135deg, var(--primary-soft), rgba(37,99,235,.15));
+    border-color: var(--blue-600);
+}
+.friend-code-label {
+    font-size: .7rem; font-weight: 800;
+    color: var(--muted); text-transform: uppercase;
+    letter-spacing: .1em; margin-bottom: .5rem;
+}
+.friend-code-value {
+    font-family: 'SF Mono', Monaco, Consolas, monospace;
+    font-size: 1.8rem; font-weight: 900;
+    color: var(--primary);
+    letter-spacing: .15em;
+    user-select: all;
+    cursor: pointer;
+    margin-bottom: .6rem;
+    transition: color .2s;
+}
+.friend-code-value:hover { color: var(--blue-700); }
+html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
+.friend-code-actions {
+    display: flex; gap: .5rem; justify-content: center;
+}
+.friend-code-actions button {
+    padding: .5rem .9rem;
+    border-radius: 9px;
+    background: var(--panel-solid);
+    border: 1px solid var(--border-strong);
+    color: var(--primary);
+    font-weight: 700; font-size: .78rem;
+    transition: all .2s;
+}
+.friend-code-actions button:hover {
+    background: var(--primary);
+    color: #fff;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(59,130,246,.3);
+}
+.friend-code-hint {
+    font-size: .72rem; color: var(--muted);
+    margin-top: .7rem; line-height: 1.4;
+}
+
+/* Поиск по коду */
+.code-input-wrap {
+    position: relative; margin-bottom: .85rem;
+}
+.code-input {
+    width: 100%;
+    padding: .9rem 3rem .9rem 1rem;
+    background: var(--panel-2);
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    color: var(--text);
+    font-family: 'SF Mono', Monaco, Consolas, monospace;
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    outline: none;
+    transition: all .2s var(--transition);
+}
+.code-input:focus {
+    border-color: var(--blue-400);
+    box-shadow: 0 0 0 4px rgba(96,165,250,.18);
+    background: var(--panel-solid);
+}
+.code-input::placeholder {
+    color: var(--muted);
+    opacity: .5;
+    font-weight: 500;
+    letter-spacing: .05em;
+    text-transform: none;
+    font-family: 'Inter', sans-serif;
+}
+.code-input-hint {
+    position: absolute;
+    right: 1rem; top: 50%;
+    transform: translateY(-50%);
+    font-size: .72rem;
+    color: var(--muted);
+    font-weight: 600;
+    pointer-events: none;
+}
+
+.found-user-card {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: .9rem 1rem;
+    display: none;
+    align-items: center;
+    gap: .8rem;
+    margin-bottom: .85rem;
+    animation: slideIn .3s var(--transition);
+}
+.found-user-card.show { display: flex; }
+@keyframes slideIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
+.found-user-card .info { flex: 1; min-width: 0; }
+.found-user-card .name { font-weight: 800; color: var(--strong); font-size: .95rem; }
+.found-user-card .code { font-family: 'SF Mono', monospace; font-size: .72rem; color: var(--muted); margin-top: 2px; letter-spacing: .08em; }
+.found-user-card button {
+    padding: .55rem 1rem;
+    background: linear-gradient(135deg, var(--blue-500), var(--blue-700));
+    color: #fff;
+    border-radius: 10px;
+    font-weight: 700;
+    font-size: .82rem;
+    transition: all .2s;
+}
+.found-user-card button:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 18px rgba(59,130,246,.4);
+}
+
+/* P2P */
 .p2p-code {
     background: var(--panel-2); border: 1px solid var(--border);
     border-radius: 12px; padding: .85rem;
@@ -598,7 +724,7 @@ html[data-theme="dark"] .empty-chat .illustration { background: linear-gradient(
                 <div class="status"><span class="dot-online"></span> <span id="myStatus">в сети</span></div>
             </div>
             <button class="icon-btn" id="btnOpenP2P" title="P2P подключение">📡</button>
-            <button class="icon-btn" id="btnAddUser" title="Добавить пользователя">➕</button>
+            <button class="icon-btn" id="btnAddUser" title="Добавить по коду дружбы">➕</button>
             <button class="icon-btn" id="btnLogout" title="Выйти">⏻</button>
         </div>
         <div class="search-box">
@@ -619,7 +745,7 @@ html[data-theme="dark"] .empty-chat .illustration { background: linear-gradient(
         <div class="empty-chat" id="emptyChat">
             <div class="illustration">💬</div>
             <h3>Добро пожаловать в zero</h3>
-            <p>Выберите собеседника слева, зарегистрируйте второго пользователя в новой вкладке или подключитесь к другому устройству через P2P.</p>
+            <p>Выберите собеседника слева, зарегистрируйте второго пользователя в новой вкладке или поделитесь кодом дружбы, чтобы найти друг друга.</p>
         </div>
 
         <div id="activeChat" style="display:none; flex:1; flex-direction:column; min-height:0;">
@@ -664,6 +790,17 @@ html[data-theme="dark"] .empty-chat .illustration { background: linear-gradient(
                 <div style="font-size:.8rem;color:var(--muted);margin-top:2px;font-weight:500" id="profileDate">—</div>
             </div>
         </div>
+
+        <div class="friend-code-box">
+            <div class="friend-code-label">🆔 Ваш код дружбы</div>
+            <div class="friend-code-value" id="profileFriendCode">—</div>
+            <div class="friend-code-actions">
+                <button id="btnCopyFriendCode">📋 Копировать</button>
+                <button id="btnShareFriendCode">📤 Поделиться</button>
+            </div>
+            <div class="friend-code-hint">Поделитесь этим кодом — по нему вас найдут другие пользователи</div>
+        </div>
+
         <div class="field">
             <label>О себе</label>
             <textarea id="profileBio" rows="3" maxlength="200" placeholder="Расскажите о себе..."></textarea>
@@ -716,21 +853,29 @@ html[data-theme="dark"] .empty-chat .illustration { background: linear-gradient(
     </div>
 </div>
 
-<!-- Добавить пользователя по имени -->
+<!-- Добавить по коду дружбы -->
 <div class="modal-overlay" id="addUserModal">
     <div class="modal">
-        <h2>➕ Добавить пользователя <button class="modal-close" id="closeAddUser">✕</button></h2>
+        <h2>🆔 Найти по коду дружбы <button class="modal-close" id="closeAddUser">✕</button></h2>
         <div class="p2p-steps" style="margin-bottom:1rem;">
-            Введите имя пользователя, который уже регистрировался в zero на этом устройстве. Он появится в контактах.
+            Введите <strong>10-символьный код дружбы</strong> другого пользователя, чтобы найти его и начать чат. Свой код можно посмотреть в профиле.
         </div>
-        <div class="field">
-            <label>Имя пользователя</label>
-            <input type="text" id="addUserName" placeholder="например, boris" maxlength="24">
+        <div class="code-input-wrap">
+            <input type="text" class="code-input" id="addUserCode" placeholder="Введите код дружбы..." maxlength="10" autocomplete="off" spellcheck="false">
+            <span class="code-input-hint" id="codeCounter">0/10</span>
         </div>
         <div id="addUserError" class="auth-error" style="margin-bottom:1rem;"></div>
-        <div class="modal-actions">
-            <button class="btn-secondary" id="cancelAddUser">Отмена</button>
-            <button class="btn-primary" id="confirmAddUser" style="flex:1;">Добавить</button>
+        <button class="btn-primary" id="btnSearchCode" style="margin-bottom:.85rem;">🔍 Найти пользователя</button>
+        <div class="found-user-card" id="foundUserCard">
+            <div class="avatar" id="foundUserAvatar" style="width:44px;height:44px;">?</div>
+            <div class="info">
+                <div class="name" id="foundUserName">—</div>
+                <div class="code" id="foundUserCode">—</div>
+            </div>
+            <button id="btnStartChat">💬 Написать</button>
+        </div>
+        <div class="modal-actions" style="margin-top:1rem;">
+            <button class="btn-secondary" id="cancelAddUser">Закрыть</button>
         </div>
     </div>
 </div>
@@ -739,7 +884,7 @@ html[data-theme="dark"] .empty-chat .illustration { background: linear-gradient(
 
 <script>
 /* =====================================================================
-   zero v6 — messenger + AI + media + P2P + online discovery
+   zero v7 — messenger + AI + media + P2P + online + friendship codes
    ===================================================================== */
 
 const DB_KEY      = 'zero_db_v1';
@@ -753,6 +898,10 @@ const AI_ID = '__zero_ai__';
 const AI_USER = { id: AI_ID, name: 'zero AI', color: '#6366f1', bio: 'Ваш личный помощник', isAI: true };
 
 const COLORS = ['#2563eb','#3b82f6','#1d4ed8','#0ea5e9','#6366f1','#4f46e5','#0284c7','#7c3aed'];
+
+/* Алфавит для кода дружбы: без похожих символов 0/O, 1/I/L */
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const CODE_LENGTH = 10;
 
 /* ================= УТИЛИТЫ ================= */
 const uid = () => crypto.randomUUID ? crypto.randomUUID() : 'id_' + Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -779,6 +928,37 @@ function toast(text, kind = '') {
     el.classList.add('show');
     clearTimeout(el._t);
     el._t = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+/* ================= КОД ДРУЖБЫ ================= */
+function generateFriendCode() {
+    let code = '';
+    const arr = new Uint32Array(CODE_LENGTH);
+    crypto.getRandomValues(arr);
+    for (let i = 0; i < CODE_LENGTH; i++) {
+        code += CODE_ALPHABET[arr[i] % CODE_ALPHABET.length];
+    }
+    return code;
+}
+
+function generateUniqueFriendCode() {
+    let code;
+    let attempts = 0;
+    do {
+        code = generateFriendCode();
+        attempts++;
+    } while (db.users.some(u => u.friendCode === code) && attempts < 50);
+    return code;
+}
+
+function normalizeCode(str) {
+    return String(str || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
+}
+
+function findUserByCode(code) {
+    const norm = normalizeCode(code);
+    if (norm.length !== CODE_LENGTH) return null;
+    return db.users.find(u => u.friendCode === norm && u.id !== currentUser?.id) || null;
 }
 
 /* ================= ПАРОЛИ ================= */
@@ -811,6 +991,18 @@ const Store = {
                 db.sessions = db.sessions || {};
                 db.pins = db.pins || {};
                 db.p2pPeers = db.p2pPeers || {};
+                // Миграция: генерируем коды для старых пользователей без них
+                let changed = false;
+                db.users.forEach(u => {
+                    if (!u.friendCode || u.friendCode.length !== CODE_LENGTH) {
+                        let newCode;
+                        do { newCode = generateFriendCode(); }
+                        while (db.users.some(x => x.friendCode === newCode));
+                        u.friendCode = newCode;
+                        changed = true;
+                    }
+                });
+                if (changed) this.save(db);
                 return db;
             }
         } catch (e) { console.warn(e); }
@@ -887,7 +1079,7 @@ function isOnline(userId) {
 }
 
 /* =====================================================================
-   WEBRTC P2P (ручной обмен кодами)
+   WEBRTC P2P
    ===================================================================== */
 const RTC_CONFIG = {
     iceServers: [
@@ -923,7 +1115,7 @@ async function createOfferCode() {
     const fullOffer = {
         sdp: p2pPeer.localDescription,
         candidates: pendingCandidates,
-        from: { id: currentUser.id, name: currentUser.name, color: currentUser.color }
+        from: { id: currentUser.id, name: currentUser.name, color: currentUser.color, friendCode: currentUser.friendCode }
     };
     return encodeSDP(fullOffer);
 }
@@ -949,7 +1141,7 @@ async function acceptOfferCode(code) {
     const fullAnswer = {
         sdp: p2pPeer.localDescription,
         candidates: pendingCandidates,
-        from: { id: currentUser.id, name: currentUser.name, color: currentUser.color }
+        from: { id: currentUser.id, name: currentUser.name, color: currentUser.color, friendCode: currentUser.friendCode }
     };
     return encodeSDP(fullAnswer);
 }
@@ -973,7 +1165,7 @@ function setupP2PChannel() {
             broadcast('db-update');
             renderContacts();
         }
-        try { p2pChannel.send(JSON.stringify({ type: 'hello', from: { id: currentUser.id, name: currentUser.name, color: currentUser.color } })); } catch {}
+        try { p2pChannel.send(JSON.stringify({ type: 'hello', from: { id: currentUser.id, name: currentUser.name, color: currentUser.color, friendCode: currentUser.friendCode } })); } catch {}
     };
 
     p2pChannel.onmessage = (e) => {
@@ -1020,40 +1212,44 @@ const AI = {
         const name = currentUser?.name || 'друг';
         return `${greet}, ${name}! 👋 Я — zero AI, ваш личный помощник.
 
-Добро пожаловать в **zero** — минималистичный мессенджер с ИИ, медиа и P2P.
+Добро пожаловать в **zero** — минималистичный мессенджер с ИИ, медиа, P2P и кодами дружбы.
 
 ━━━━━━━━━━━━━━━━━━━━
 
 📝 **1. Регистрация**
-Введите имя и пароль на стартовом экране. Аккаунт сохраняется локально — автовход при следующем открытии. Пароль хешируется PBKDF2 (100 000 итераций).
+Введите имя и пароль. Аккаунт сохраняется локально — автовход при перезагрузке. При регистрации вам автоматически присваивается **уникальный код дружбы** из 10 символов.
 
-💬 **2. Общение локально**
-Откройте приложение во второй вкладке → зарегистрируйте второго пользователя. Он сразу появится в секции **🌐 Онлайн сейчас** — нажмите на него, чтобы начать чат.
+🆔 **2. Код дружбы**
+Это ваш уникальный идентификатор. Посмотреть его можно в профиле (клик на ваше имя в шапке). Поделитесь кодом с другом — он введёт его в разделе «➕» и сразу найдёт вас.
 
-👥 **3. Онлайн-пользователи вне контактов**
-В секции **🌐 Онлайн сейчас** показаны все активные пользователи, с которыми ещё нет переписки. Клик — открывает чат. Если пользователь был офлайн, добавьте его через кнопку ➕ в шапке профиля.
+💬 **3. Общение локально**
+Откройте приложение во второй вкладке → зарегистрируйте второго пользователя. Он появится в **🌐 Онлайн сейчас** или через ввод кода дружбы.
 
-🔗 **4. Общение между устройствами (P2P)**
-Кнопка 📡 в шапке → «Создать код-приглашение». Отправьте код другу. Друг вводит его и присылает ответный код. Соединение установится напрямую через WebRTC.
+👥 **4. Онлайн-пользователи вне контактов**
+В секции **🌐 Онлайн сейчас** — все активные пользователи без переписки.
 
-📎 **5. Медиа-контент**
-Кнопка 📎 слева от поля ввода — прикрепить изображение или файл. Изображения видны прямо в чате, файлы — карточкой для скачивания. Лимит 2 МБ.
+🔗 **5. P2P между устройствами**
+Кнопка 📡 → обмен кодами-приглашениями → прямое соединение через WebRTC.
 
-📌 **6. Закрепление чатов**
-Наведите на контакт → 📍. Или кнопка 📌 в шапке открытого чата. Закреплённые — всегда сверху.
+📎 **6. Медиа-контент**
+Кнопка 📎 → изображения или файлы. Лимит 2 МБ.
 
-🎨 **7. Профиль и тема**
-Клик на ваше имя в шапке → био и цвет аватара. Кнопка 🌙/☀️ справа сверху — смена темы.
+📌 **7. Закрепление чатов**
+Наведите на контакт → 📍. Или 📌 в шапке открытого чата.
+
+🎨 **8. Профиль и тема**
+Клик по вашему имени → профиль (код дружбы, био, цвет). Кнопка 🌙/☀️ — смена темы.
 
 ━━━━━━━━━━━━━━━━━━━━
 
 💡 Спросите меня:
 • «📖 Инструкция» — справка
+• «🆔 Мой код дружбы» — покажу ваш код
 • «🌐 Кто онлайн?» — список активных
-• «📊 Статистика» — цифры по чатам
+• «📊 Статистика» — цифры
 • «📬 Что нового?» — непрочитанные
-• «🔗 Как подключиться по P2P?» — инструкция
-• «📎 Как отправить файл?» — инструкция
+• «🔗 Как подключиться по P2P?»
+• «📎 Как отправить файл?»
 
 Погнали! 🚀`;
     },
@@ -1065,43 +1261,48 @@ const AI = {
 
 **Начало работы**
 1️⃣ Зарегистрируйтесь (имя + пароль ≥ 4 символов)
-2️⃣ Откройте файл во второй вкладке — войдите под другим именем
-3️⃣ В секции «🌐 Онлайн сейчас» появится новый пользователь
-4️⃣ Кликните на контакт → пишите в поле снизу → Enter или ➤
+2️⃣ Получите уникальный **код дружбы** (10 символов)
+3️⃣ Откройте вторую вкладку — там войдите другим именем
+4️⃣ Кликните на контакт → пишите → Enter
+
+**Код дружбы**
+• Ваш код виден в профиле (клик по имени в шапке)
+• Кнопка 📋 копирует, 📤 делится
+• Найти пользователя: кнопка ➕ в шапке → ввести код → «Найти»
+• Клик «💬 Написать» → открывается чат
 
 **Онлайн-пользователи**
-• Секция «🌐 Онлайн сейчас» — те, кто активен, но без переписки
-• Клик по ним = открыть чат и добавить в контакты
-• Кнопка ➕ в шапке — добавить по имени вручную
+• Секция «🌐 Онлайн сейчас» — активные без переписки
+• Клик — открывает чат
 
 **Медиа и файлы**
 • 📎 слева от поля → выберите файл
-• Изображения показываются в чате, файлы — карточкой
+• Изображения — в чате, файлы — карточкой
 • Лимит 2 МБ
 
 **P2P между устройствами**
-• Кнопка 📡 в шапке → создать код → обменяться кодами → соединение
+• Кнопка 📡 → создать код → обмен → соединение
 
 **Закрепление чатов**
-• Наведите на контакт → 📍
+• Наведение на контакт → 📍
 • Или 📌 в шапке чата
 
 **Темы и профиль**
-• 🌙/☀️ справа сверху — тема
-• Клик по имени в шапке — профиль
+• 🌙/☀️ — смена темы
+• Клик по имени — профиль
 
 ━━━━━━━━━━━━━━━━━━━━
 
-Спросите: «статистика», «кто онлайн», «P2P», «файл». ✨`;
+Спросите: «статистика», «мой код», «кто онлайн», «P2P», «файл». ✨`;
     },
 
     chips() {
         return [
             '📖 Инструкция',
+            '🆔 Мой код дружбы',
             '🌐 Кто онлайн?',
             '📊 Статистика',
             '📬 Что нового?',
-            '💡 Идея сообщения',
             '🔗 Как подключиться по P2P?'
         ];
     },
@@ -1111,6 +1312,10 @@ const AI = {
 
         if (text.includes('инструкц') || text.includes('📖') || text.includes('справк') || text.includes('помощ') || text.includes('help') || text === '?') {
             return this.shortGuide();
+        }
+
+        if (text.includes('мой код') || text.includes('код дружб') || text.includes('🆔') || text.includes('friend code') || text.includes('мой id')) {
+            return `🆔 **Ваш код дружбы**\n\n━━━━━━━━━━━━━━━━━━━━\n\n## ${currentUser.friendCode}\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Как поделиться:**\n• Откройте профиль (клик на ваше имя в шапке)\n• Кнопка 📋 копирует код в буфер\n• Кнопка 📤 — системное «Поделиться»\n\n**Как найти другого:**\n• Нажмите ➕ в шапке профиля\n• Введите код дружбы\n• Нажмите «🔍 Найти»\n• Кликните «💬 Написать»\n\n💡 Код уникален и содержит только заглавные буквы и цифры — его легко продиктовать по телефону.`;
         }
 
         if (text.includes('онлайн') || text.includes('в сети') || text.includes('активн') || text.includes('🌐')) {
@@ -1123,21 +1328,21 @@ const AI = {
                 result += `**Ваши контакты в сети:**\n${onlineFriends.map(u => `• ${u.name}${u.bio ? ` — ${u.bio}` : ''}`).join('\n')}\n\n`;
             }
             if (onlineStrangers.length > 0) {
-                result += `**Незнакомые пользователи в сети:**\n${onlineStrangers.map(u => `• ${u.name}`).join('\n')}\n\nНажмите на любого — откроется чат.\n\n`;
+                result += `**Незнакомые пользователи в сети:**\n${onlineStrangers.map(u => `• ${u.name} (${u.friendCode})`).join('\n')}\n\nНажмите на любого — откроется чат.\n\n`;
             }
             if (onlineFriends.length === 0 && onlineStrangers.length === 0) {
-                result += `Сейчас никто не в сети. Откройте приложение во второй вкладке, чтобы увидеть себя-дублёра.\n\n`;
+                result += `Сейчас никто не в сети. Откройте приложение во второй вкладке или поделитесь своим кодом дружбы.\n\n`;
             }
-            result += `━━━━━━━━━━━━━━━━━━━━\n\n💡 Если пользователь с другого устройства — используйте 📡 P2P.`;
+            result += `━━━━━━━━━━━━━━━━━━━━\n\n💡 Если пользователь на другом устройстве — используйте 📡 P2P.`;
             return result;
         }
 
         if (text.includes('p2p') || text.includes('🔗') || text.includes('подключ') || text.includes('webrtc') || text.includes('устройств')) {
-            return '🔗 **P2P подключение между устройствами**\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Шаг 1.** Кнопка 📡 в шапке профиля\n**Шаг 2.** «📤 Создать код-приглашение» — появится длинная строка\n**Шаг 3.** Скопируйте и отправьте другу\n**Шаг 4.** Друг: 📡 → вставить код → «📥 Подключиться» → получит ответный код\n**Шаг 5.** Пришлите ответный код обратно → «Подключиться»\n\n✅ Соединение установится напрямую через WebRTC, без сервера. Пир появится в списке с 🔗.\n\n⚠️ Оба устройства должны быть в сети. Для сложных NAT может понадобиться TURN-сервер.';
+            return '🔗 **P2P подключение между устройствами**\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Шаг 1.** Кнопка 📡 в шапке профиля\n**Шаг 2.** «📤 Создать код-приглашение»\n**Шаг 3.** Скопируйте и отправьте другу\n**Шаг 4.** Друг: 📡 → вставить код → «📥 Подключиться» → получит ответный код\n**Шаг 5.** Пришлите ответный код обратно → «Подключиться»\n\n✅ Соединение установится напрямую через WebRTC. Пир появится с 🔗.\n\n⚠️ Оба устройства должны быть в сети.';
         }
 
         if (text.includes('файл') || text.includes('📎') || text.includes('медиа') || text.includes('картинк') || text.includes('изображен') || text.includes('вложен')) {
-            return '📎 **Как отправить файл или изображение**\n\n━━━━━━━━━━━━━━━━━━━━\n\n1️⃣ Кнопка 📎 слева от поля ввода\n2️⃣ Выберите файл\n3️⃣ Появится превью — можно добавить текст\n4️⃣ Enter или ➤\n\n**Что происходит:**\n• Изображения — прямо в чате\n• Видео/аудио — карточка для скачивания\n• Документы — карточка с иконкой и размером\n\n⚠️ Лимит — 2 МБ (ограничение localStorage).';
+            return '📎 **Как отправить файл или изображение**\n\n━━━━━━━━━━━━━━━━━━━━\n\n1️⃣ Кнопка 📎 слева от поля ввода\n2️⃣ Выберите файл\n3️⃣ Превью — можно добавить текст\n4️⃣ Enter или ➤\n\n**Что происходит:**\n• Изображения — прямо в чате\n• Видео/аудио — карточка для скачивания\n• Документы — карточка с иконкой\n\n⚠️ Лимит 2 МБ.';
         }
 
         if (text.includes('статистик') || text.includes('📊')) return this.stats();
@@ -1145,26 +1350,26 @@ const AI = {
         if (text.includes('идея') || text.includes('💡') || text.includes('что написать') || text.includes('подскажи')) return this.messageIdea();
 
         if (text.includes('закреп') || text.includes('pin') || text.includes('📌')) {
-            return '📌 **Закрепление чатов**\n\n**Способ 1:** наведите на контакт → 📍 → нажмите\n**Способ 2:** откройте чат → 📌 в шапке\n\nЗакреплённые — в отдельной секции сверху. Повторное нажатие открепляет.';
+            return '📌 **Закрепление чатов**\n\n**Способ 1:** наведите на контакт → 📍 → нажмите\n**Способ 2:** откройте чат → 📌 в шапке\n\nЗакреплённые — в отдельной секции сверху.';
         }
 
         if (text.includes('тем') || text.includes('🌙') || text.includes('светл') || text.includes('тёмн')) {
-            return '🎨 **Смена темы**\n\nКнопка 🌙 / ☀️ справа сверху.\n\n• Плавная анимация (View Transitions)\n• Сохраняется между сессиями\n• Единая бело-синяя гамма в обеих темах';
+            return '🎨 **Смена темы**\n\nКнопка 🌙 / ☀️ справа сверху.\n\n• Плавная анимация (View Transitions)\n• Сохраняется между сессиями\n• Единая бело-синяя гамма';
         }
 
         if (text.includes('регистр') || text.includes('вход') || text.includes('аккаунт') || text.includes('пароль')) {
-            return '🔐 **Регистрация и вход**\n\n1️⃣ Вкладка «Регистрация»\n2️⃣ Имя (уникальное, ≥2 симв.) + пароль (≥4 симв.)\n3️⃣ «Создать аккаунт»\n\nПароль хешируется PBKDF2 (100 000 итераций, SHA-256). Сессия в localStorage — автовход при перезагрузке.';
+            return '🔐 **Регистрация и вход**\n\n1️⃣ Вкладка «Регистрация»\n2️⃣ Имя + пароль (≥4 симв.)\n3️⃣ «Создать аккаунт»\n\n**Автоматически:** генерируется код дружбы (10 символов). Пароль хешируется PBKDF2. Сессия в localStorage.';
         }
 
         if (text.includes('сообщен') || text.includes('писать') || text.includes('отправ')) {
-            return '💬 **Отправка сообщений**\n\nВыберите контакт → введите текст → Enter или ➤.\n\n• Shift+Enter — перенос строки\n• Индикатор «печатает...» виден собеседнику\n• Непрочитанные — синие бейджи\n• Открытие чата отмечает прочитанным';
+            return '💬 **Отправка сообщений**\n\nВыберите контакт → введите текст → Enter или ➤.\n\n• Shift+Enter — перенос\n• Индикатор «печатает...»\n• Синие бейджи — непрочитанные\n• Открытие чата отмечает прочитанным';
         }
 
         if (/^(привет|здравств|хай|hi|hello|добр)/.test(text)) return this.greeting();
-        if (/^(спасибо|благодар|thanks|thx)/.test(text)) return 'Всегда пожалуйста! 😊 Спросите «инструкция», если нужна справка.';
+        if (/^(спасибо|благодар|thanks|thx)/.test(text)) return 'Всегда пожалуйста! 😊 Спросите «инструкция» для справки.';
 
         if (text.includes('кто ты') || text.includes('что ты') || text.includes('ты кто')) {
-            return '🤖 **Я — zero AI**\n\nЛокальный помощник мессенджера zero. Работаю в браузере без внешних API.\n\nЧто умею:\n• 📖 Инструкция по приложению\n• 🌐 Показать кто онлайн\n• 📊 Статистика\n• 📬 Сводка непрочитанных\n• 💡 Идеи сообщений\n• 🔗 P2P-подсказки\n• 📎 Работа с файлами\n\nСпросите что угодно!';
+            return `🤖 **Я — zero AI**\n\nЛокальный помощник мессенджера zero. Работаю в браузере без внешних API.\n\nЧто умею:\n• 📖 Инструкция\n• 🆔 Показать ваш код дружбы\n• 🌐 Список онлайн\n• 📊 Статистика\n• 📬 Сводка\n• 💡 Идеи сообщений\n• 🔗 P2P-подсказки\n• 📎 Работа с файлами\n\nСпросите что угодно!`;
         }
 
         return this.fallback(userText);
@@ -1182,7 +1387,7 @@ const AI = {
         const withMedia = db.messages.filter(m => (m.from === me || m.to === me) && m.attachment).length;
         const onlineCount = peers.filter(u => isOnline(u.id)).length;
 
-        return `📊 **Ваша статистика в zero**\n\n━━━━━━━━━━━━━━━━━━━━\n\n👥 Контактов (локально): **${peers.length}**\n🟢 Онлайн сейчас: **${onlineCount}**\n🔗 P2P-пиров: **${p2p.length}**\n💬 Всего сообщений: **${totalMsgs}**\n📤 Отправлено: **${sent}**\n📥 Получено: **${received}**\n📎 С вложениями: **${withMedia}**\n🔴 Непрочитано: **${unread}**\n📌 Закреплено: **${pinned}**\n\n━━━━━━━━━━━━━━━━━━━━`;
+        return `📊 **Ваша статистика в zero**\n\n━━━━━━━━━━━━━━━━━━━━\n\n🆔 Ваш код: **${currentUser.friendCode}**\n👥 Контактов: **${peers.length}**\n🟢 Онлайн сейчас: **${onlineCount}**\n🔗 P2P-пиров: **${p2p.length}**\n💬 Всего сообщений: **${totalMsgs}**\n📤 Отправлено: **${sent}**\n📥 Получено: **${received}**\n📎 С вложениями: **${withMedia}**\n🔴 Непрочитано: **${unread}**\n📌 Закреплено: **${pinned}**\n\n━━━━━━━━━━━━━━━━━━━━`;
     },
 
     summary() {
@@ -1197,7 +1402,7 @@ const AI = {
                 lines.push(`• **${p.name}**: ${unread} новых — «${(last.text || '').slice(0, 40) || (last.attachment ? '📎 ' + last.attachment.name : '')}${(last.text || '').length > 40 ? '…' : ''}»`);
             }
         });
-        if (lines.length === 0) return '📬 **Сводка**\n\nНет непрочитанных сообщений. Все чаты просмотрены ✓';
+        if (lines.length === 0) return '📬 **Сводка**\n\nНет непрочитанных сообщений ✓';
         return `📬 **Сводка непрочитанного**\n\n━━━━━━━━━━━━━━━━━━━━\n\n${lines.join('\n')}\n\n━━━━━━━━━━━━━━━━━━━━`;
     },
 
@@ -1208,9 +1413,9 @@ const AI = {
 
     fallback(userText) {
         const replies = [
-            `🤔 Интересный вопрос! Вот что умею:\n\n• «📖 Инструкция» — руководство\n• «🌐 Кто онлайн?» — активные пользователи\n• «📊 Статистика» — цифры\n• «📬 Что нового?» — непрочитанные\n• «🔗 Как подключиться по P2P?» — WebRTC\n• «📎 Как отправить файл?» — медиа`,
-            `Не уверен, как ответить на «${userText.slice(0, 50)}». Спросите «инструкция» или «помощь».`,
-            `Хм, давайте иначе. Напишите:\n\n• «инструкция»\n• «кто онлайн»\n• «статистика»\n• «P2P»\n• «файл»`
+            `🤔 Интересный вопрос! Вот что умею:\n\n• «📖 Инструкция» — руководство\n• «🆔 Мой код дружбы» — покажу код\n• «🌐 Кто онлайн?» — активные\n• «📊 Статистика» — цифры\n• «📬 Что нового?» — непрочитанные\n• «🔗 Как подключиться по P2P?»\n• «📎 Как отправить файл?»`,
+            `Не уверен, как ответить на «${userText.slice(0, 50)}». Спросите «инструкция» или «мой код».`,
+            `Хм, давайте иначе. Напишите:\n\n• «инструкция»\n• «мой код»\n• «кто онлайн»\n• «статистика»\n• «P2P»\n• «файл»`
         ];
         return replies[Math.floor(Math.random() * replies.length)];
     }
@@ -1254,7 +1459,16 @@ async function doAuth() {
             if (db.users.some(u => u.name.toLowerCase() === name.toLowerCase())) throw new Error('Такое имя уже занято');
 
             const { salt, hash } = await hashPassword(password);
-            const user = { id: uid(), name: name.slice(0, 24), color: COLORS[db.users.length % COLORS.length], bio: '', salt, hash, createdAt: now() };
+            const friendCode = generateUniqueFriendCode();
+            const user = {
+                id: uid(),
+                name: name.slice(0, 24),
+                color: COLORS[db.users.length % COLORS.length],
+                bio: '',
+                salt, hash,
+                friendCode,
+                createdAt: now()
+            };
             db.users.push(user);
             const token = uid();
             db.sessions[token] = user.id;
@@ -1306,7 +1520,7 @@ async function enterApp() {
             if (!activePeerId) openChat(AI_ID, true);
             await delay(500);
             await AIRespond(AI.greeting(), true);
-            setTimeout(() => toast('💡 Совет: нажмите чипы под полем ввода для быстрых запросов', 'ai'), 1200);
+            setTimeout(() => toast('💡 Совет: нажмите чипы под полем ввода', 'ai'), 1200);
         }, 900);
     }
 
@@ -1359,7 +1573,10 @@ function renderContacts(filter = '') {
 
     const peers = db.users.filter(u => u.id !== currentUser.id);
     const p2pPeers = Object.values(db.p2pPeers || {}).filter(u => u.id !== currentUser.id);
-    const filtered = peers.filter(u => u.name.toLowerCase().includes(filter.toLowerCase()));
+    const filtered = peers.filter(u =>
+        u.name.toLowerCase().includes(filter.toLowerCase()) ||
+        (u.friendCode && u.friendCode.toLowerCase().includes(filter.toLowerCase()))
+    );
 
     const onlineStrangers = [];
     const pinned = [];
@@ -1437,7 +1654,7 @@ function renderContacts(filter = '') {
     pinnedWrap.innerHTML = ''; othersWrap.innerHTML = '';
 
     if (pinned.length === 0 && others.length === 0 && onlineStrangers.length === 0 && !filter) {
-        othersWrap.innerHTML = '<div style="padding:2rem 1rem;text-align:center;color:var(--muted);font-size:.85rem;line-height:1.6;">Пока никого нет. Откройте приложение в новой вкладке или пригласите друзей через 📡</div>';
+        othersWrap.innerHTML = '<div style="padding:2rem 1rem;text-align:center;color:var(--muted);font-size:.85rem;line-height:1.6;">Пока никого нет. Откройте новую вкладку, нажмите ➕ и введите код дружбы, или используйте 📡 P2P</div>';
         return;
     }
 
@@ -1498,7 +1715,7 @@ function buildOnlineContactEl(peer) {
                 ${escapeHtml(peer.name)}
                 <span class="online-badge">ONLINE</span>
             </div>
-            <div class="contact-last">${peer.bio ? escapeHtml(peer.bio) : 'Нажмите, чтобы начать чат'}</div>
+            <div class="contact-last">🆔 ${escapeHtml(peer.friendCode || '—')}</div>
         </div>
         <div class="contact-meta">
             <div class="contact-time" style="color:#10b981;font-weight:700;">●</div>
@@ -1531,7 +1748,7 @@ function buildContactEl(peer, isP2P = false) {
             <div class="contact-name">${escapeHtml(peer.name)}${isP2P ? '<span class="p2p-badge">P2P</span>' : ''}</div>
             <div class="contact-last">${
                 last ? escapeHtml((last.from === currentUser.id ? 'Вы: ' : '') + (last.text || (last.attachment ? '📎 ' + last.attachment.name : '')))
-                     : (peer.bio ? escapeHtml(peer.bio) : 'Нет сообщений')
+                     : `🆔 ${peer.friendCode || '—'}`
             }</div>
         </div>
         <div class="contact-meta">
@@ -1635,8 +1852,8 @@ function updateChatStatus() {
     const peer = db.users.find(u => u.id === activePeerId) || db.p2pPeers?.[activePeerId];
     if (!peer) return;
     if (isP2P) { sub.textContent = 'P2P соединение · прямое'; sub.classList.add('p2p'); sub.classList.remove('online'); return; }
-    if (isOnline(peer.id)) { sub.textContent = 'в сети'; sub.classList.add('online'); sub.classList.remove('p2p'); }
-    else { sub.textContent = peer.bio || 'не в сети'; sub.classList.remove('online', 'p2p'); }
+    if (isOnline(peer.id)) { sub.textContent = 'в сети · 🆔 ' + (peer.friendCode || '—'); sub.classList.add('online'); sub.classList.remove('p2p'); }
+    else { sub.textContent = '🆔 ' + (peer.friendCode || '—') + (peer.bio ? ' · ' + peer.bio : ''); sub.classList.remove('online', 'p2p'); }
 }
 
 function renderMessages() {
@@ -1825,6 +2042,7 @@ function openProfileModal() {
     document.getElementById('profileName').textContent = currentUser.name;
     document.getElementById('profileDate').textContent = 'На zero с ' + new Date(currentUser.createdAt).toLocaleDateString('ru-RU');
     document.getElementById('profileBio').value = currentUser.bio || '';
+    document.getElementById('profileFriendCode').textContent = currentUser.friendCode || '—';
 
     const wrap = document.getElementById('colorPicker');
     wrap.innerHTML = '';
@@ -1855,6 +2073,45 @@ document.getElementById('saveProfile').addEventListener('click', () => {
         broadcast('db-update'); toast('Профиль обновлён ✓');
     }
     document.getElementById('profileModal').classList.remove('show');
+});
+
+/* ===== Кнопки кода дружбы в профиле ===== */
+document.getElementById('btnCopyFriendCode').addEventListener('click', async () => {
+    if (!currentUser?.friendCode) return;
+    try {
+        await navigator.clipboard.writeText(currentUser.friendCode);
+        toast('📋 Код дружбы скопирован');
+    } catch {
+        const input = document.createElement('input');
+        input.value = currentUser.friendCode;
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        input.remove();
+        toast('📋 Код дружбы скопирован');
+    }
+});
+
+document.getElementById('btnShareFriendCode').addEventListener('click', async () => {
+    if (!currentUser?.friendCode) return;
+    const text = `Мой код дружбы в zero: ${currentUser.friendCode}\n\nОткрой zero → нажми ➕ → вставь код → найди меня 👋`;
+    if (navigator.share) {
+        try { await navigator.share({ title: 'Мой код дружбы в zero', text }); }
+        catch {}
+    } else {
+        try {
+            await navigator.clipboard.writeText(text);
+            toast('📋 Текст для отправки скопирован');
+        } catch { toast('Не удалось поделиться'); }
+    }
+});
+
+document.getElementById('profileFriendCode').addEventListener('click', async () => {
+    if (!currentUser?.friendCode) return;
+    try {
+        await navigator.clipboard.writeText(currentUser.friendCode);
+        toast('📋 Код скопирован');
+    } catch {}
 });
 
 /* ================= P2P МОДАЛКА ================= */
@@ -1925,36 +2182,74 @@ document.getElementById('btnCopyAnswer').addEventListener('click', async () => {
     catch { toast('Не удалось скопировать'); }
 });
 
-/* ================= ДОБАВЛЕНИЕ ПОЛЬЗОВАТЕЛЯ ПО ИМЕНИ ================= */
+/* ================= ПОИСК ПО КОДУ ДРУЖБЫ ================= */
+let foundUser = null;
+
 document.getElementById('btnAddUser').addEventListener('click', () => {
     document.getElementById('addUserModal').classList.add('show');
-    document.getElementById('addUserName').value = '';
+    document.getElementById('addUserCode').value = '';
     document.getElementById('addUserError').style.display = 'none';
-    setTimeout(() => document.getElementById('addUserName').focus(), 100);
+    document.getElementById('foundUserCard').classList.remove('show');
+    document.getElementById('codeCounter').textContent = '0/10';
+    foundUser = null;
+    setTimeout(() => document.getElementById('addUserCode').focus(), 100);
 });
 
 document.getElementById('closeAddUser').addEventListener('click', () => document.getElementById('addUserModal').classList.remove('show'));
 document.getElementById('cancelAddUser').addEventListener('click', () => document.getElementById('addUserModal').classList.remove('show'));
 
-document.getElementById('confirmAddUser').addEventListener('click', () => {
-    const name = document.getElementById('addUserName').value.trim();
+const addUserCodeInput = document.getElementById('addUserCode');
+addUserCodeInput.addEventListener('input', (e) => {
+    e.target.value = normalizeCode(e.target.value);
+    document.getElementById('codeCounter').textContent = e.target.value.length + '/10';
+    document.getElementById('addUserError').style.display = 'none';
+    document.getElementById('foundUserCard').classList.remove('show');
+    foundUser = null;
+});
+
+addUserCodeInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('btnSearchCode').click();
+});
+
+document.getElementById('btnSearchCode').addEventListener('click', () => {
+    const code = normalizeCode(addUserCodeInput.value);
     const errorEl = document.getElementById('addUserError');
     errorEl.style.display = 'none';
-    if (!name) { errorEl.textContent = 'Введите имя'; errorEl.style.display = 'block'; return; }
+    document.getElementById('foundUserCard').classList.remove('show');
+    foundUser = null;
 
-    db = Store.load();
-    const found = db.users.find(u => u.name.toLowerCase() === name.toLowerCase() && u.id !== currentUser.id);
-    if (!found) {
-        errorEl.textContent = 'Пользователь с таким именем не найден на этом устройстве. Если он на другом устройстве — используйте 📡 P2P.';
+    if (code.length !== CODE_LENGTH) {
+        errorEl.textContent = `Код должен содержать ${CODE_LENGTH} символов (сейчас ${code.length})`;
         errorEl.style.display = 'block';
         return;
     }
-    document.getElementById('addUserModal').classList.remove('show');
-    startChatWith(found);
+
+    if (code === currentUser.friendCode) {
+        errorEl.textContent = 'Это ваш собственный код дружбы 🙂';
+        errorEl.style.display = 'block';
+        return;
+    }
+
+    db = Store.load();
+    const user = findUserByCode(code);
+    if (!user) {
+        errorEl.textContent = 'Пользователь с таким кодом не найден на этом устройстве. Если он на другом устройстве — используйте 📡 P2P.';
+        errorEl.style.display = 'block';
+        return;
+    }
+
+    foundUser = user;
+    document.getElementById('foundUserAvatar').textContent = initials(user.name);
+    document.getElementById('foundUserAvatar').style.background = user.color;
+    document.getElementById('foundUserName').textContent = user.name;
+    document.getElementById('foundUserCode').textContent = '🆔 ' + user.friendCode + (user.bio ? ' · ' + user.bio : '');
+    document.getElementById('foundUserCard').classList.add('show');
 });
 
-document.getElementById('addUserName').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') document.getElementById('confirmAddUser').click();
+document.getElementById('btnStartChat').addEventListener('click', () => {
+    if (!foundUser) return;
+    document.getElementById('addUserModal').classList.remove('show');
+    startChatWith(foundUser);
 });
 
 /* ================= PIN В ШАПКЕ ================= */
