@@ -288,12 +288,22 @@ html[data-theme="dark"] .contact.active { background: linear-gradient(135deg, va
     transform: translateX(2px);
 }
 
+.contact.new-request {
+    background: linear-gradient(135deg, rgba(245,158,11,.10), rgba(239,68,68,.06));
+    border: 1px dashed rgba(245,158,11,.4);
+}
+.contact.new-request:hover {
+    background: linear-gradient(135deg, rgba(245,158,11,.18), rgba(239,68,68,.10));
+}
+
 .ai-avatar { background: linear-gradient(135deg, #6366f1, #2563eb) !important; position: relative; }
 .ai-avatar::after { content: '✨'; position: absolute; bottom: -3px; right: -3px; font-size: .65rem; background: var(--panel-solid); width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 .p2p-avatar { background: linear-gradient(135deg, #8b5cf6, #6366f1) !important; position: relative; }
 .p2p-avatar::after { content: '🔗'; position: absolute; bottom: -3px; right: -3px; font-size: .55rem; background: var(--panel-solid); width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 .online-avatar { position: relative; }
 .online-avatar::after { content: '✨'; position: absolute; bottom: -3px; right: -3px; font-size: .6rem; background: var(--panel-solid); width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.request-avatar { position: relative; }
+.request-avatar::after { content: '🔔'; position: absolute; bottom: -3px; right: -3px; font-size: .55rem; background: var(--panel-solid); width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 
 .ai-badge {
     display: inline-flex; align-items: center; gap: .2rem;
@@ -310,6 +320,17 @@ html[data-theme="dark"] .contact.active { background: linear-gradient(135deg, va
 .online-badge {
     display: inline-flex; align-items: center; gap: .2rem;
     background: linear-gradient(135deg, #10b981, #059669);
+    color: #fff;
+    font-size: .6rem; font-weight: 800;
+    padding: .12rem .4rem;
+    border-radius: 999px;
+    text-transform: uppercase;
+    letter-spacing: .05em;
+    margin-left: .3rem;
+}
+.request-badge {
+    display: inline-flex; align-items: center; gap: .2rem;
+    background: linear-gradient(135deg, #f59e0b, #ef4444);
     color: #fff;
     font-size: .6rem; font-weight: 800;
     padding: .12rem .4rem;
@@ -676,7 +697,6 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* P2P-подключение статус */
 .p2p-connect-status {
     display: none;
     align-items: center; gap: .6rem;
@@ -715,6 +735,7 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
 .toast.show { transform: translateX(-50%) translateY(0); opacity: 1; }
 .toast.ai { background: linear-gradient(135deg, #6366f1, #2563eb); }
 .toast.p2p { background: linear-gradient(135deg, #8b5cf6, #6366f1); }
+.toast.friend { background: linear-gradient(135deg, #10b981, #059669); }
 
 .back-btn { display: none; background: var(--primary-soft); border: none; width: 38px; height: 38px; border-radius: 11px; font-size: 1.1rem; color: var(--primary); place-items: center; flex-shrink: 0; }
 
@@ -779,6 +800,7 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
         </div>
         <div id="contactsArea" style="flex:1; overflow-y:auto;">
             <div id="aiSection"></div>
+            <div id="requestsSection"></div>
             <div id="onlineSection"></div>
             <div id="p2pSection"></div>
             <div id="pinnedSection"></div>
@@ -790,7 +812,7 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
         <div class="empty-chat" id="emptyChat">
             <div class="illustration">💬</div>
             <h3>Добро пожаловать в zero</h3>
-            <p>Нажмите ➕ и введите код дружбы — установится P2P-соединение с пользователем на любом устройстве. Или откройте вторую вкладку для локального чата.</p>
+            <p>Нажмите ➕ и введите код дружбы — чат с пользователем появится автоматически у обоих. Или откройте вторую вкладку для локального чата.</p>
         </div>
 
         <div id="activeChat" style="display:none; flex:1; flex-direction:column; min-height:0;">
@@ -843,7 +865,7 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
                 <button id="btnCopyFriendCode">📋 Копировать</button>
                 <button id="btnShareFriendCode">📤 Поделиться</button>
             </div>
-            <div class="friend-code-hint">Поделитесь кодом — по нему вас найдут и установят P2P-соединение с любого устройства</div>
+            <div class="friend-code-hint">Поделитесь кодом — по нему вас найдут и чат появится автоматически у обоих</div>
         </div>
 
         <div class="field">
@@ -866,21 +888,21 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
     <div class="modal">
         <h2>🆔 Найти по коду дружбы <button class="modal-close" id="closeAddUser">✕</button></h2>
         <div class="p2p-steps" style="margin-bottom:1rem;">
-            Введите <strong>10-символьный код дружбы</strong> друга. Система автоматически найдёт его через сеть и <strong>установит P2P-соединение</strong> (прямой канал WebRTC). Сообщения пойдут напрямую между устройствами.
+            Введите <strong>10-символьный код дружбы</strong> друга. Система найдёт его, <strong>автоматически создаст чат у обоих</strong> и установит P2P-соединение.
         </div>
         <div class="net-status" id="netStatus">
             <span class="dot"></span>
-            <span id="netStatusText">Подключение к серверу обнаружения...</span>
+            <span id="netStatusText">Подключение к серверу...</span>
         </div>
         <div class="code-input-wrap">
             <input type="text" class="code-input" id="addUserCode" placeholder="Введите код дружбы..." maxlength="10" autocomplete="off" spellcheck="false">
             <span class="code-input-hint" id="codeCounter">0/10</span>
         </div>
         <div id="addUserError" class="auth-error" style="margin-bottom:1rem;"></div>
-        <button class="btn-primary" id="btnSearchCode" style="margin-bottom:.85rem;">🔍 Найти и подключиться</button>
+        <button class="btn-primary" id="btnSearchCode" style="margin-bottom:.85rem;">🔍 Найти и создать чат</button>
         <div class="searching-indicator" id="searchingIndicator">
             <div class="searching-spinner"></div>
-            <span>Поиск и установка P2P-соединения...</span>
+            <span>Поиск и установка P2P...</span>
         </div>
         <div class="p2p-connect-status" id="p2pConnectStatus">
             <span>🔗</span>
@@ -904,7 +926,7 @@ html[data-theme="dark"] .friend-code-value:hover { color: var(--blue-300); }
 
 <script>
 /* =====================================================================
-   zero v9 — messenger + AI + media + auto-P2P через код дружбы
+   zero v10 — messenger + AI + media + auto-P2P + friend requests
    ===================================================================== */
 
 const DB_KEY      = 'zero_db_v1';
@@ -946,7 +968,7 @@ function toast(text, kind = '') {
     el.className = 'toast' + (kind ? ' ' + kind : '');
     el.classList.add('show');
     clearTimeout(el._t);
-    el._t = setTimeout(() => el.classList.remove('show'), 2400);
+    el._t = setTimeout(() => el.classList.remove('show'), 2800);
 }
 
 /* ================= КОД ДРУЖБЫ ================= */
@@ -981,7 +1003,7 @@ function findUserByCode(code) {
 }
 
 /* =====================================================================
-   MQTT — сеть обнаружения + сигналинг для P2P
+   MQTT — сеть обнаружения + сигналинг + запросы в друзья
    ===================================================================== */
 const MQTT_BROKER = 'wss://broker.emqx.io:8084/mqtt';
 const MQTT_PREFIX = 'zero/v1';
@@ -1036,6 +1058,8 @@ function connectMQTT() {
         mqttClient.subscribe(`${MQTT_PREFIX}/p2p/${code}/offer`);
         mqttClient.subscribe(`${MQTT_PREFIX}/p2p/${code}/answer`);
         mqttClient.subscribe(`${MQTT_PREFIX}/p2p/${code}/ice`);
+        mqttClient.subscribe(`${MQTT_PREFIX}/friend-request/${code}`);
+        mqttClient.subscribe(`${MQTT_PREFIX}/friend-accept/${code}`);
 
         // Публикуем presence
         mqttClient.publish(
@@ -1043,6 +1067,11 @@ function connectMQTT() {
             JSON.stringify({ code, name: me.name, color: me.color, bio: me.bio || '', ts: Date.now() }),
             { retain: true, qos: 1 }
         );
+
+        // Обрабатываем накопленные запросы в друзья (retained)
+        setTimeout(() => {
+            processPendingRequests();
+        }, 500);
     });
 
     mqttClient.on('message', (topic, payload) => {
@@ -1064,7 +1093,7 @@ function handleMqttMessage(topic, data) {
     const myCode = currentUser?.friendCode;
     if (!myCode) return;
 
-    // Запрос на поиск меня → отвечаю
+    // === Запрос на поиск меня ===
     if (topic === `${MQTT_PREFIX}/lookup/${myCode}`) {
         mqttClient.publish(
             `${MQTT_PREFIX}/reply/${data.searcherCode}`,
@@ -1081,7 +1110,7 @@ function handleMqttMessage(topic, data) {
         return;
     }
 
-    // Ответ на мой поиск
+    // === Ответ на мой поиск ===
     if (topic === `${MQTT_PREFIX}/reply/${myCode}`) {
         const pending = pendingLookups.get(data.code);
         if (pending) {
@@ -1092,26 +1121,33 @@ function handleMqttMessage(topic, data) {
         return;
     }
 
+    // === Входящий запрос в друзья (меня нашли по коду) ===
+    if (topic === `${MQTT_PREFIX}/friend-request/${myCode}`) {
+        handleFriendRequest(data);
+        return;
+    }
+
+    // === Подтверждение дружбы ===
+    if (topic === `${MQTT_PREFIX}/friend-accept/${myCode}`) {
+        handleFriendAccept(data);
+        return;
+    }
+
     // === P2P сигналинг ===
-    // Входящий offer
     if (topic === `${MQTT_PREFIX}/p2p/${myCode}/offer`) {
         handleP2POffer(data);
         return;
     }
-
-    // Входящий answer
     if (topic === `${MQTT_PREFIX}/p2p/${myCode}/answer`) {
         handleP2PAnswer(data);
         return;
     }
-
-    // Входящий ICE-кандидат
     if (topic === `${MQTT_PREFIX}/p2p/${myCode}/ice`) {
         handleP2PIce(data);
         return;
     }
 
-    // Личные сообщения через MQTT (резерв, если P2P не установился)
+    // === Личные сообщения через MQTT (резерв) ===
     if (parts[2] === 'chat' && parts[4] === myCode) {
         if (data.type === 'message' && data.message) {
             handleIncomingNetworkMessage(data.message, parts[3], data.from);
@@ -1123,6 +1159,131 @@ function handleMqttMessage(topic, data) {
     }
 }
 
+/* ================= ЗАПРОСЫ В ДРУЗЬЯ ================= */
+function handleFriendRequest(data) {
+    if (!currentUser || !data.fromCode) return;
+    console.log('📥 Friend request from', data.fromCode);
+
+    db = Store.load();
+    // Проверяем, есть ли уже этот пользователь в контактах
+    const existing = db.users.find(u => u.friendCode === data.fromCode);
+    if (existing) {
+        // Уже в контактах — просто подтверждаем обратно
+        sendFriendAccept(data.fromCode, data.fromUser);
+        return;
+    }
+
+    // Создаём запись удалённого пользователя
+    const remoteUser = {
+        id: data.fromUser?.id || ('remote_' + data.fromCode),
+        name: data.fromUser?.name || 'Пользователь',
+        color: data.fromUser?.color || '#2563eb',
+        bio: data.fromUser?.bio || '',
+        friendCode: data.fromCode,
+        salt: '', hash: '',
+        createdAt: Date.now(),
+        _remote: true,
+        _pendingRequest: true
+    };
+
+    db.users.push(remoteUser);
+    Store.save(db);
+
+    // Отправляем подтверждение обратно
+    sendFriendAccept(data.fromCode, data.fromUser);
+
+    // Уведомление
+    toast(`🔔 ${remoteUser.name} добавил(а) вас в контакты`, 'friend');
+
+    renderContacts();
+    broadcast('db-update');
+
+    // Если модалка поиска открыта — обновляем
+    if (document.getElementById('addUserModal').classList.contains('show')) {
+        // Не мешаем, просто показываем уведомление
+    }
+}
+
+function sendFriendAccept(toCode, toUser) {
+    if (!mqttConnected || !mqttClient) return;
+    try {
+        mqttClient.publish(
+            `${MQTT_PREFIX}/friend-accept/${toCode}`,
+            JSON.stringify({
+                fromCode: currentUser.friendCode,
+                fromUser: {
+                    id: currentUser.id,
+                    name: currentUser.name,
+                    color: currentUser.color,
+                    bio: currentUser.bio || ''
+                },
+                ts: Date.now()
+            }),
+            { qos: 1 }
+        );
+    } catch (e) { console.warn('sendFriendAccept error', e); }
+}
+
+function handleFriendAccept(data) {
+    if (!currentUser || !data.fromCode) return;
+    console.log('📥 Friend accept from', data.fromCode);
+
+    db = Store.load();
+    const existing = db.users.find(u => u.friendCode === data.fromCode);
+    if (existing) {
+        // Уже есть — снимаем флаг pending
+        existing._pendingRequest = false;
+        Store.save(db);
+        renderContacts();
+        return;
+    }
+
+    // Создаём запись, если ещё нет
+    const remoteUser = {
+        id: data.fromUser?.id || ('remote_' + data.fromCode),
+        name: data.fromUser?.name || 'Пользователь',
+        color: data.fromUser?.color || '#2563eb',
+        bio: data.fromUser?.bio || '',
+        friendCode: data.fromCode,
+        salt: '', hash: '',
+        createdAt: Date.now(),
+        _remote: true
+    };
+    db.users.push(remoteUser);
+    Store.save(db);
+    renderContacts();
+    broadcast('db-update');
+    toast(`✅ ${remoteUser.name} подтвердил(а) дружбу`, 'friend');
+}
+
+function sendFriendRequest(toCode, toUser) {
+    if (!mqttConnected || !mqttClient) return;
+    try {
+        mqttClient.publish(
+            `${MQTT_PREFIX}/friend-request/${toCode}`,
+            JSON.stringify({
+                fromCode: currentUser.friendCode,
+                fromUser: {
+                    id: currentUser.id,
+                    name: currentUser.name,
+                    color: currentUser.color,
+                    bio: currentUser.bio || ''
+                },
+                ts: Date.now()
+            }),
+            { qos: 1, retain: true }
+        );
+    } catch (e) { console.warn('sendFriendRequest error', e); }
+}
+
+async function processPendingRequests() {
+    // При подключении проверяем, есть ли для меня retained-запросы
+    // (MQTT доставляет retained сразу при подписке, но на всякий случай)
+    if (!mqttConnected || !mqttClient || !currentUser) return;
+    console.log('Checking for pending friend requests...');
+}
+
+/* ================= ПОИСК ПО КОДУ ================= */
 async function searchUserByCodeNetwork(code) {
     return new Promise((resolve, reject) => {
         if (!mqttConnected || !mqttClient) {
@@ -1167,7 +1328,6 @@ const RTC_CONFIG = {
     ]
 };
 
-// peerCode -> { pc, channel, user, isInitiator }
 const p2pPeers = new Map();
 
 function getOrCreatePeer(peerCode, peerUser = null, isInitiator = false) {
@@ -1203,7 +1363,7 @@ function getOrCreatePeer(peerCode, peerUser = null, isInitiator = false) {
         if (pc.connectionState === 'connected') {
             entry.connected = true;
             updateP2PStatus('success', '🔗 P2P соединение установлено');
-            toast('🔗 P2P соединение установлено с ' + (entry.user?.name || 'пиром'), 'p2p');
+            toast('🔗 P2P соединение с ' + (entry.user?.name || 'пиром') + ' установлено', 'p2p');
             saveP2PPeer(peerCode, entry.user);
         }
         if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
@@ -1218,6 +1378,14 @@ function getOrCreatePeer(peerCode, peerUser = null, isInitiator = false) {
 function saveP2PPeer(peerCode, user) {
     if (!user) return;
     db = Store.load();
+    const existing = db.users.find(u => u.friendCode === peerCode);
+    if (existing) {
+        existing._p2p = true;
+        existing._remote = true;
+        Store.save(db);
+        renderContacts();
+        return;
+    }
     db.p2pPeers = db.p2pPeers || {};
     db.p2pPeers[user.id] = {
         id: user.id,
@@ -1251,14 +1419,12 @@ async function initiateP2PWith(peerCode, peerUser) {
     const entry = getOrCreatePeer(peerCode, peerUser, true);
     const pc = entry.pc;
 
-    // Создаём data channel
     const channel = pc.createDataChannel('zero', { ordered: true });
     setupDataChannel(entry, channel);
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
 
-    // Ждём сбора ICE-кандидатов
     await delay(1500);
 
     mqttClient.publish(
@@ -1310,10 +1476,7 @@ async function handleP2PAnswer(data) {
     if (!data.from || !data.sdp) return;
     console.log('📥 Answer received from', data.from);
     const entry = p2pPeers.get(data.from);
-    if (!entry) {
-        console.warn('No peer entry for answer from', data.from);
-        return;
-    }
+    if (!entry) return;
     try {
         await entry.pc.setRemoteDescription(data.sdp);
     } catch (e) {
@@ -1342,7 +1505,6 @@ function setupDataChannel(entry, channel) {
         toast('🔗 P2P соединение с ' + (entry.user?.name || 'пиром') + ' установлено', 'p2p');
         saveP2PPeer(entry.peerCode, entry.user);
 
-        // Обмен приветствиями
         try {
             channel.send(JSON.stringify({
                 type: 'hello',
@@ -1385,8 +1547,7 @@ function setupDataChannel(entry, channel) {
 }
 
 function sendViaP2P(msg) {
-    // Ищем peer entry по friendCode собеседника
-    const peer = db.users.find(u => u.id === msg.to);
+    const peer = db.users.find(u => u.id === msg.to) || db.p2pPeers?.[msg.to];
     if (!peer || !peer.friendCode) return false;
 
     const entry = p2pPeers.get(peer.friendCode);
@@ -1401,7 +1562,7 @@ function sendViaP2P(msg) {
 
 function sendTypingViaP2P() {
     if (!activePeerId) return;
-    const peer = db.users.find(u => u.id === activePeerId);
+    const peer = db.users.find(u => u.id === activePeerId) || db.p2pPeers?.[activePeerId];
     if (!peer || !peer.friendCode) return;
     const entry = p2pPeers.get(peer.friendCode);
     if (entry && entry.channel && entry.channel.readyState === 'open') {
@@ -1537,31 +1698,38 @@ const AI = {
         const name = currentUser?.name || 'друг';
         return `${greet}, ${name}! 👋 Я — zero AI, ваш личный помощник.
 
-Добро пожаловать в **zero** — мессенджер с ИИ, медиа и **автоматическим P2P по коду дружбы**.
+Добро пожаловать в **zero** — мессенджер с ИИ, медиа и **автоматическим созданием чата по коду дружбы**.
 
 ━━━━━━━━━━━━━━━━━━━━
 
 📝 **1. Регистрация**
-Имя + пароль → аккаунт создан. Вам автоматически присваивается **код дружбы** (10 символов).
+Имя + пароль → аккаунт создан. Вам автоматически присваивается **уникальный код дружбы** (10 символов).
 
 🆔 **2. Код дружбы**
-Ваш уникальный идентификатор. Посмотреть в профиле (клик по вашему имени в шапке). Поделитесь с другом — по нему вас найдут **и установят P2P-соединение**.
+Ваш личный идентификатор. Посмотреть в профиле. Поделитесь с другом — по нему вас найдут.
 
-🔗 **3. Автоматический P2P по коду дружбы**
-Кнопка ➕ в шапке → введите код друга → «🔍 Найти и подключиться». Система:
-• Найдёт пользователя через сеть
-• Автоматически обменяется WebRTC-параметрами через MQTT
-• Установит **прямое P2P-соединение** между устройствами
-• Сообщения пойдут напрямую, минуя сервер
+🤝 **3. Как добавить друга**
+• Кнопка ➕ в шапке
+• Введите код друга
+• «🔍 Найти и создать чат»
 
-💬 **4. Общение**
-Нашли → пишите. Между вкладками — BroadcastChannel, между устройствами — P2P (или MQTT как резерв).
+**Что происходит:**
+• Система находит пользователя по коду
+• Отправляет ему запрос в друзья
+• У **обоих** появляется чат
+• P2P-соединение устанавливается автоматически
+• Сообщения идут напрямую
 
-👥 **5. Онлайн-пользователи**
-Секция «🌐 Онлайн сейчас» — локальные активные.
+🔔 **4. Входящие запросы**
+Когда вас находят по коду — вы получаете уведомление.
+Новый контакт появляется в секции «🔔 Входящие».
+Откройте чат — и общайтесь.
+
+💬 **5. Общение**
+Нашли → пишите. P2P (напрямую) или MQTT (резерв).
 
 📎 **6. Медиа**
-📎 → изображения или файлы (до 2 МБ).
+📎 → изображения/файлы (до 2 МБ).
 
 📌 **7. Закрепление**
 📍 на контакте или 📌 в шапке чата.
@@ -1574,10 +1742,9 @@ const AI = {
 💡 Спросите меня:
 • «📖 Инструкция» — справка
 • «🆔 Мой код дружбы» — ваш код
-• «🔗 Как работает P2P?» — инструкция
+• «🤝 Как добавить друга» — инструкция
 • «📊 Статистика» — цифры
-• «📬 Что нового?» — непрочитанные
-• «📎 Как отправить файл?»
+• «📬 Что нового» — непрочитанные
 
 Погнали! 🚀`;
     },
@@ -1591,32 +1758,35 @@ const AI = {
 1️⃣ Зарегистрируйтесь → получите код дружбы
 2️⃣ Поделитесь кодом с другом
 
-**Автоматический P2P по коду дружбы**
+**Как добавить друга по коду**
 • Кнопка ➕ в шапке
-• Введите 10-символьный код друга
-• «🔍 Найти и подключиться»
-• Система сама обменяется параметрами через MQTT
-• Установится прямое WebRTC-соединение
-• Сообщения идут **напрямую** между устройствами
+• Введите 10-символьный код
+• «🔍 Найти и создать чат»
+• Система найдёт → запрос → чат у обоих 🎉
 
-**Как это работает**
-1. Вы вводите код
-2. Запрос идёт в MQTT: lookup/{код}
-3. Владелец кода отвечает своими данными
-4. Ваш клиент создаёт WebRTC offer → через MQTT → владельцу
-5. Владелец отвечает answer → через MQTT → вам
-6. Обмен ICE-кандидатами
-7. P2P-соединение установлено 🎉
+**Что происходит под капотом**
+1. Запрос в MQTT: lookup/{код}
+2. Владелец отвечает своими данными
+3. Отправляется friend-request/{код}
+4. Владелец получает запрос → добавляет вас
+5. Отправляется friend-accept/{ваш_код}
+6. **Чат появляется у обоих**
+7. P2P-соединение устанавливается автоматически
+
+**Если друг офлайн**
+• Запрос сохраняется (retained)
+• Когда друг зайдёт — получит его автоматически
+
+**Входящие запросы**
+• Секция «🔔 Входящие» в списке
+• Новый контакт с бейджем REQUEST
+• Откройте чат — и общайтесь
 
 **Локально**
-• Откройте вторую вкладку — там войдите другим именем
-• Друг появится в «🌐 Онлайн сейчас»
+• Вторая вкладка → другой пользователь → «🌐 Онлайн сейчас»
 
 **Медиа и файлы**
 • 📎 → выберите файл (до 2 МБ)
-
-**Закрепление**
-• 📍 на контакте / 📌 в шапке
 
 **Темы и профиль**
 • 🌙/☀️ — смена темы
@@ -1624,14 +1794,14 @@ const AI = {
 
 ━━━━━━━━━━━━━━━━━━━━
 
-Спросите: «мой код», «как работает P2P», «статистика». ✨`;
+Спросите: «мой код», «как добавить друга», «статистика». ✨`;
     },
 
     chips() {
         return [
             '📖 Инструкция',
             '🆔 Мой код дружбы',
-            '🔗 Как работает P2P?',
+            '🤝 Как добавить друга',
             '📊 Статистика',
             '📬 Что нового?',
             '📎 Как отправить файл?'
@@ -1646,14 +1816,18 @@ const AI = {
         }
 
         if (text.includes('мой код') || text.includes('код дружб') || text.includes('🆔') || text.includes('friend code')) {
-            return `🆔 **Ваш код дружбы**\n\n━━━━━━━━━━━━━━━━━━━━\n\n## ${currentUser.friendCode}\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Как поделиться:**\n• Профиль → 📋 Копировать / 📤 Поделиться\n\n**Как подключиться к другу:**\n• Кнопка ➕ в шапке\n• Введите код друга\n• «🔍 Найти и подключиться»\n• P2P-соединение установится автоматически\n\n💡 По коду дружбы работает и поиск, и P2P-соединение.`;
+            return `🆔 **Ваш код дружбы**\n\n━━━━━━━━━━━━━━━━━━━━\n\n## ${currentUser.friendCode}\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Как поделиться:**\n• Профиль → 📋 Копировать / 📤 Поделиться\n\n**Как добавить друга:**\n• Кнопка ➕ в шапке\n• Введите код друга\n• «🔍 Найти и создать чат»\n• Чат появится автоматически у обоих\n\n💡 По коду работает поиск, P2P-соединение и автосоздание чата.`;
         }
 
-        if (text.includes('p2p') || text.includes('🔗') || text.includes('подключ') || text.includes('webrtc') || text.includes('как работает')) {
-            return `🔗 **Как работает P2P по коду дружбы**\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Что вы делаете:**\n1. Кнопка ➕ в шапке\n2. Вводите код дружбы\n3. «🔍 Найти и подключиться»\n\n**Что происходит под капотом:**\n1️⃣ Через MQTT-брокер EMQX отправляется запрос «кто владелец кода?»\n2️⃣ Владелец отвечает своими данными (имя, цвет, био)\n3️⃣ Ваш клиент автоматически создаёт WebRTC offer\n4️⃣ Offer уходит владельцу через MQTT-топик p2p/{его_код}/offer\n5️⃣ Владелец создаёт answer и отправляет обратно\n6️⃣ Обмен ICE-кандидатами через MQTT\n7️⃣ **P2P-соединение установлено** — сообщения идут напрямую\n\n**Преимущества:**\n• Сообщения не проходят через брокер\n• Минимальная задержка\n• Работает через NAT (STUN-серверы)\n• Шифрование DTLS-SRTP (встроено в WebRTC)\n\n**Резерв:** если P2P не удалось — сообщения идут через MQTT.\n\n⚠️ Оба устройства должны быть в сети.`;
+        if (text.includes('как добавить') || text.includes('найти друга') || text.includes('по коду') || text.includes('🤝')) {
+            return `🤝 **Как добавить друга по коду дружбы**\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Шаг 1.** Узнайте код дружбы друга (он видит его в профиле)\n\n**Шаг 2.** Нажмите ➕ в шапке\n\n**Шаг 3.** Введите 10-символьный код\n\n**Шаг 4.** Нажмите «🔍 Найти и создать чат»\n\n**Что произойдёт:**\n• Система найдёт пользователя по коду\n• Отправит ему запрос в друзья\n• У **обоих** появится чат\n• P2P-соединение установится автоматически\n\n**Если друг офлайн:**\n• Запрос сохранится (retained)\n• Когда он зайдёт — увидит запрос и чат\n\n**Входящие запросы:**\n• Секция «🔔 Входящие» в списке\n• Новый контакт с бейджем REQUEST\n\n⚠️ Оба устройства должны быть в сети.`;
         }
 
-        if (text.includes('файл') || text.includes('📎') || text.includes('медиа') || text.includes('картинк') || text.includes('изображен') || text.includes('вложен')) {
+        if (text.includes('p2p') || text.includes('🔗') || text.includes('webrtc')) {
+            return `🔗 **P2P-соединение**\n\n━━━━━━━━━━━━━━━━━━━━\n\nP2P устанавливается **автоматически** при поиске по коду дружбы.\n\n**Как это работает:**\n1. Вы вводите код → поиск через MQTT\n2. Владелец отвечает своими данными\n3. Автоматический обмен WebRTC-параметрами\n4. ICE-кандидаты через MQTT\n5. Прямое P2P-соединение установлено\n\n**Преимущества:**\n• Сообщения идут напрямую\n• Минимальная задержка\n• Шифрование DTLS-SRTP\n• Работает через NAT (STUN)\n\n**Резерв:** если P2P не удалось — сообщения идут через MQTT.`;
+        }
+
+        if (text.includes('файл') || text.includes('📎') || text.includes('медиа') || text.includes('картинк') || text.includes('изображен')) {
             return '📎 **Отправка файлов**\n\n1️⃣ Кнопка 📎 слева от поля\n2️⃣ Выберите файл (до 2 МБ)\n3️⃣ Превью → можно добавить текст\n4️⃣ Enter или ➤\n\n**Что происходит:**\n• Изображения — прямо в чате\n• Видео/аудио — карточка для скачивания\n• Документы — карточка с иконкой\n\n📡 По P2P файлы летят напрямую между устройствами.';
         }
 
@@ -1681,7 +1855,7 @@ const AI = {
         if (/^(спасибо|благодар|thanks|thx)/.test(text)) return 'Всегда пожалуйста! 😊 Спросите «инструкция» для справки.';
 
         if (text.includes('кто ты') || text.includes('что ты') || text.includes('ты кто')) {
-            return `🤖 **Я — zero AI**\n\nПомощник мессенджера zero. Локальный, без внешних API для логики.\n\nЧто умею:\n• 📖 Инструкция\n• 🆔 Ваш код дружбы\n• 🔗 Как работает P2P\n• 📊 Статистика\n• 📬 Сводка\n• 💡 Идеи сообщений\n• 📎 Работа с файлами`;
+            return `🤖 **Я — zero AI**\n\nПомощник мессенджера zero. Локальный, без внешних API для логики.\n\nЧто умею:\n• 📖 Инструкция\n• 🆔 Ваш код дружбы\n• 🤝 Как добавить друга\n• 🔗 Как работает P2P\n• 📊 Статистика\n• 📬 Сводка\n• 💡 Идеи сообщений\n• 📎 Работа с файлами`;
         }
 
         return this.fallback(userText);
@@ -1699,8 +1873,9 @@ const AI = {
         const withMedia = db.messages.filter(m => (m.from === me || m.to === me) && m.attachment).length;
         const onlineCount = peers.filter(u => isOnline(u.id)).length;
         const netState = mqttConnected ? '🟢 подключено' : '🔴 офлайн';
+        const pendingReq = peers.filter(u => u._pendingRequest).length;
 
-        return `📊 **Ваша статистика в zero**\n\n━━━━━━━━━━━━━━━━━━━━\n\n🆔 Ваш код: **${currentUser.friendCode}**\n🌐 Сеть: ${netState}\n🔗 P2P-соединений активно: **${p2pActive}**\n👥 Контактов: **${peers.length}**\n🟢 Онлайн сейчас: **${onlineCount}**\n💬 Всего сообщений: **${totalMsgs}**\n📤 Отправлено: **${sent}**\n📥 Получено: **${received}**\n📎 С вложениями: **${withMedia}**\n🔴 Непрочитано: **${unread}**\n📌 Закреплено: **${pinned}**\n\n━━━━━━━━━━━━━━━━━━━━`;
+        return `📊 **Ваша статистика в zero**\n\n━━━━━━━━━━━━━━━━━━━━\n\n🆔 Ваш код: **${currentUser.friendCode}**\n🌐 Сеть: ${netState}\n🔗 P2P-соединений: **${p2pActive}**\n👥 Контактов: **${peers.length}**\n🔔 Входящих запросов: **${pendingReq}**\n🟢 Онлайн сейчас: **${onlineCount}**\n💬 Всего сообщений: **${totalMsgs}**\n📤 Отправлено: **${sent}**\n📥 Получено: **${received}**\n📎 С вложениями: **${withMedia}**\n🔴 Непрочитано: **${unread}**\n📌 Закреплено: **${pinned}**\n\n━━━━━━━━━━━━━━━━━━━━`;
     },
 
     summary() {
@@ -1726,9 +1901,9 @@ const AI = {
 
     fallback(userText) {
         const replies = [
-            `🤔 Вот что умею:\n\n• «📖 Инструкция» — руководство\n• «🆔 Мой код дружбы» — ваш код\n• «🔗 Как работает P2P?» — инструкция\n• «📊 Статистика» — цифры\n• «📬 Что нового?» — непрочитанные\n• «📎 Как отправить файл?»`,
+            `🤔 Вот что умею:\n\n• «📖 Инструкция» — руководство\n• «🆔 Мой код дружбы» — ваш код\n• «🤝 Как добавить друга» — инструкция\n• «📊 Статистика» — цифры\n• «📬 Что нового?» — непрочитанные\n• «📎 Как отправить файл?»`,
             `Не уверен, как ответить на «${userText.slice(0, 50)}». Спросите «инструкция» или «мой код».`,
-            `Хм, давайте иначе. Напишите:\n\n• «инструкция»\n• «мой код»\n• «как работает P2P»\n• «статистика»`
+            `Хм, давайте иначе. Напишите:\n\n• «инструкция»\n• «мой код»\n• «как добавить друга»\n• «статистика»`
         ];
         return replies[Math.floor(Math.random() * replies.length)];
     }
@@ -1826,7 +2001,7 @@ async function enterApp() {
             if (!activePeerId) openChat(AI_ID, true);
             await delay(500);
             await AIRespond(AI.greeting(), true);
-            setTimeout(() => toast('💡 Совет: нажмите ➕ и введите код дружбы для P2P', 'ai'), 1200);
+            setTimeout(() => toast('💡 Совет: нажмите ➕ и введите код друга', 'ai'), 1200);
         }, 900);
     }
 
@@ -1878,23 +2053,25 @@ function renderContacts(filter = '') {
     if (!currentUser) return;
 
     const peers = db.users.filter(u => u.id !== currentUser.id);
-    const p2pList = Object.values(db.p2pPeers || {}).filter(u => u.id !== currentUser.id);
     const filtered = peers.filter(u =>
         u.name.toLowerCase().includes(filter.toLowerCase()) ||
         (u.friendCode && u.friendCode.toLowerCase().includes(filter.toLowerCase()))
     );
 
+    const pendingRequests = [];
     const onlineStrangers = [];
     const pinned = [];
     const others = [];
 
     filtered.forEach(p => {
+        const isRemote = !!p._remote || !!p._p2p;
         const conv = getConversation(currentUser.id, p.id);
         const hasChat = conv.length > 0;
         const online = isOnline(p.id);
-        const isRemote = !!p._remote || !!p._p2p;
 
-        if (online && !hasChat && !isPinned(currentUser.id, p.id) && !isRemote) {
+        if (p._pendingRequest) {
+            pendingRequests.push(p);
+        } else if (online && !hasChat && !isPinned(currentUser.id, p.id) && !isRemote) {
             onlineStrangers.push(p);
         } else if (isPinned(currentUser.id, p.id)) {
             pinned.push(p);
@@ -1911,6 +2088,7 @@ function renderContacts(filter = '') {
     pinned.sort(byLastMsg);
     others.sort(byLastMsg);
     onlineStrangers.sort((a, b) => a.name.localeCompare(b.name));
+    pendingRequests.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
     // AI
     const aiWrap = document.getElementById('aiSection');
@@ -1921,6 +2099,23 @@ function renderContacts(filter = '') {
         div.style.cssText = 'flex:none; overflow:visible; padding:.35rem .7rem .1rem;';
         div.appendChild(buildAIContactEl());
         aiWrap.appendChild(div);
+    }
+
+    // Входящие запросы
+    const reqWrap = document.getElementById('requestsSection');
+    if (reqWrap) {
+        reqWrap.innerHTML = '';
+        if (pendingRequests.length > 0) {
+            const label = document.createElement('div');
+            label.className = 'section-label';
+            label.innerHTML = `🔔 Входящие запросы <span class="count">${pendingRequests.length}</span>`;
+            reqWrap.appendChild(label);
+            const div = document.createElement('div');
+            div.className = 'contacts';
+            div.style.cssText = 'flex:none; overflow:visible; padding:.35rem .7rem .4rem;';
+            pendingRequests.forEach(p => div.appendChild(buildRequestContactEl(p)));
+            reqWrap.appendChild(div);
+        }
     }
 
     // Онлайн незнакомцы
@@ -1944,8 +2139,8 @@ function renderContacts(filter = '') {
     const othersWrap = document.getElementById('othersSection');
     pinnedWrap.innerHTML = ''; othersWrap.innerHTML = '';
 
-    if (pinned.length === 0 && others.length === 0 && onlineStrangers.length === 0 && !filter) {
-        othersWrap.innerHTML = '<div style="padding:2rem 1rem;text-align:center;color:var(--muted);font-size:.85rem;line-height:1.6;">Нажмите ➕ и введите код дружбы — установится P2P-соединение с пользователем на любом устройстве</div>';
+    if (pinned.length === 0 && others.length === 0 && onlineStrangers.length === 0 && pendingRequests.length === 0 && !filter) {
+        othersWrap.innerHTML = '<div style="padding:2rem 1rem;text-align:center;color:var(--muted);font-size:.85rem;line-height:1.6;">Нажмите ➕ и введите код дружбы — чат появится автоматически у обоих</div>';
         return;
     }
 
@@ -1993,6 +2188,38 @@ function buildAIContactEl() {
     return el;
 }
 
+function buildRequestContactEl(peer) {
+    const el = document.createElement('div');
+    el.className = 'contact new-request';
+    el.innerHTML = `
+        <div class="avatar request-avatar" style="background:${peer.color}">
+            ${initials(peer.name)}
+            <span class="presence-badge"></span>
+        </div>
+        <div class="contact-info">
+            <div class="contact-name">
+                ${escapeHtml(peer.name)}
+                <span class="request-badge">REQUEST</span>
+            </div>
+            <div class="contact-last">🔔 Добавил(а) вас в контакты</div>
+        </div>
+        <div class="contact-meta">
+            <div class="contact-time" style="color:#f59e0b;font-weight:700;">●</div>
+        </div>
+    `;
+    el.addEventListener('click', () => {
+        // Снимаем флаг pending при открытии
+        db = Store.load();
+        const user = db.users.find(u => u.id === peer.id);
+        if (user) {
+            user._pendingRequest = false;
+            Store.save(db);
+        }
+        startChatWith(peer);
+    });
+    return el;
+}
+
 function buildOnlineContactEl(peer) {
     const el = document.createElement('div');
     el.className = 'contact online-contact';
@@ -2029,7 +2256,6 @@ function buildContactEl(peer) {
     const pinned = isPinned(currentUser.id, peer.id);
     const isRemote = !!peer._remote || !!peer._p2p;
 
-    // Проверяем, есть ли активное P2P-соединение с этим пиром
     let hasP2P = false;
     if (peer.friendCode) {
         const entry = p2pPeers.get(peer.friendCode);
@@ -2094,6 +2320,13 @@ function openChat(peerId, animate = true) {
     const peer = isAI ? AI_USER : (db.users.find(u => u.id === peerId) || db.p2pPeers?.[peerId]);
     if (!peer) return;
     markRead(currentUser.id, peerId);
+
+    // Снимаем pending при открытии
+    if (peer._pendingRequest) {
+        db = Store.load();
+        const u = db.users.find(x => x.id === peerId);
+        if (u) { u._pendingRequest = false; Store.save(db); }
+    }
 
     const doOpen = () => {
         document.getElementById('emptyChat').style.display = 'none';
@@ -2467,7 +2700,7 @@ document.getElementById('btnCopyFriendCode').addEventListener('click', async () 
 
 document.getElementById('btnShareFriendCode').addEventListener('click', async () => {
     if (!currentUser?.friendCode) return;
-    const text = `Мой код дружбы в zero: ${currentUser.friendCode}\n\nОткрой zero → нажми ➕ → вставь код → P2P-соединение установится автоматически 👋`;
+    const text = `Мой код дружбы в zero: ${currentUser.friendCode}\n\nОткрой zero → нажми ➕ → вставь код → чат появится автоматически 👋`;
     if (navigator.share) {
         try { await navigator.share({ title: 'Мой код дружбы в zero', text }); }
         catch {}
@@ -2487,7 +2720,7 @@ document.getElementById('profileFriendCode').addEventListener('click', async () 
     } catch {}
 });
 
-/* ================= ПОИСК + АВТО-P2P ПО КОДУ ДРУЖБЫ ================= */
+/* ================= ПОИСК + АВТО-P2P + СОЗДАНИЕ ЧАТА У ОБОИХ ================= */
 let foundUser = null;
 
 document.getElementById('btnAddUser').addEventListener('click', () => {
@@ -2577,10 +2810,11 @@ document.getElementById('btnSearchCode').addEventListener('click', async () => {
                 foundUser = remoteUser;
                 renderContacts();
             }
-        }
 
-        // 🚀 Автоматически инициируем P2P!
-        if (found.source === 'network') {
+            // 🚀 Отправляем запрос в друзья (создаст чат у обоих!)
+            sendFriendRequest(code, found);
+
+            // 🚀 Автоматически инициируем P2P
             initiateP2PWith(code, found);
         }
     } catch (err) {
