@@ -1,5 +1,6 @@
 /* =====================================================================
-   zero v17 — чистый MQTT + WebRTC (совместимо с GitHub Pages)
+   zero v18 — чистый MQTT + WebRTC (GitHub Pages ready)
+   Исправлено: presence (онлайн-статус), доставка сообщений, вложения
    ===================================================================== */
 
 'use strict';
@@ -21,13 +22,12 @@ const CONFIG = {
     CODE_ALPHABET: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
     CODE_LENGTH: 10,
 
-    /* ✅ Несколько брокеров для фолбэка */
     MQTT_BROKERS: [
         'wss://broker.emqx.io:8084/mqtt',
         'wss://test.mosquitto.org:8081/mqtt',
         'wss://broker.hivemq.com:8884/mqtt'
     ],
-    MQTT_PREFIX: 'zero/v17',
+    MQTT_PREFIX: 'zero/v18',
 
     MAX_FILE_SIZE: 2 * 1024 * 1024,
     MAX_AVATAR_SIZE: 200 * 1024,
@@ -36,6 +36,7 @@ const CONFIG = {
     ACK_TIMEOUT: 10000,
     PRESENCE_TIMEOUT: 15000,
     OUTBOX_MAX_AGE: 24 * 3600000,
+    PRESENCE_FRESH_MS: 5 * 60 * 1000,
 
     COLORS: ['#2563eb','#3b82f6','#1d4ed8','#0ea5e9','#6366f1','#4f46e5','#0284c7','#7c3aed','#ec4899','#f59e0b','#10b981','#ef4444'],
 
@@ -79,7 +80,8 @@ const state = {
     authMode: 'login',
     outboxTimer: null,
     typingTimer: null,
-    channel: null
+    channel: null,
+    attachmentHandlers: new Map()  /* msgId -> handler для вложений */
 };
 
 /* =====================================================================
@@ -315,12 +317,6 @@ const Crypto = {
 
 /* =====================================================================
    MQTT — ядро сетевого взаимодействия
-   ✅ Исправления:
-   - Зафиксированная версия MQTT.js 5.3.5
-   - Явный path: '/mqtt'
-   - 3 брокера с фолбэком
-   - Уникальный clientId
-   - Авто-reconnect с ротацией брокеров
    ===================================================================== */
 const MQTT = {
     setStatus(state_, text) {
@@ -347,20 +343,14 @@ const MQTT = {
         console.log('[MQTT] Connecting to:', brokerUrl, 'clientId:', clientId);
 
         try {
-            /* ✅ Ключевые исправления:
-               1. Используется mqtt.js 5.3.5 (без бага path)
-               2. Явно указан path: '/mqtt'
-               3. clean: true — без сохранения сессии
-               4. reconnectPeriod: 0 — управляем вручную для ротации брокеров
-            */
             state.mqttClient = mqtt.connect(brokerUrl, {
                 clientId,
                 clean: true,
                 connectTimeout: 10000,
-                reconnectPeriod: 0,  /* Ручное управление */
+                reconnectPeriod: 0,
                 keepalive: 60,
                 protocolVersion: 4,
-                path: '/mqtt'  /* ✅ Явный путь — исправляет баг 5.6.0+ */
+                path: '/mqtt'
             });
         } catch (e) {
             console.error('[MQTT] connect error:', e);
@@ -406,13 +396,11 @@ const MQTT = {
 
     handleConnectionFailure() {
         if (state.mqttReconnectTimer) clearTimeout(state.mqttReconnectTimer);
-        /* Ротация брокеров */
         state.mqttBrokerIndex = (state.mqttBrokerIndex + 1) % CONFIG.MQTT_BROKERS.length;
         const nextBroker = CONFIG.MQTT_BROKERS[state.mqttBrokerIndex];
         console.log('[MQTT] Trying next broker:', nextBroker);
 
         state.mqttReconnectTimer = setTimeout(() => {
-            /* Принудительно закрываем старый клиент */
             if (state.mqttClient) {
                 try { state.mqttClient.end(true); } catch {}
                 state.mqttClient = null;
@@ -426,7 +414,6 @@ const MQTT = {
         if (!me) return;
         const code = me.friendCode;
 
-        /* Подписки */
         const topics = [
             `${CONFIG.MQTT_PREFIX}/lookup/${code}`,
             `${CONFIG.MQTT_PREFIX}/reply/${code}`,
@@ -444,20 +431,16 @@ const MQTT = {
             });
         });
 
-        /* Подписка на комнаты для всех контактов */
         this.subscribeForContacts();
 
-        /* Публикации */
         this.publishDirectoryCard();
         this.publishStatus(me.status || 'online');
         this.publishOnlinePresence();
 
-        /* Запуск flush */
         setTimeout(() => this.flushOutbox(), 500);
         if (state.outboxTimer) clearInterval(state.outboxTimer);
         state.outboxTimer = setInterval(() => this.flushOutbox(), 5000);
 
-        /* Периодическая публикация presence */
         setInterval(() => this.publishOnlinePresence(), 30000);
     },
 
@@ -466,17 +449,11 @@ const MQTT = {
         state.db.users.forEach(u => {
             if (u.friendCode) {
                 const client = state.mqttClient;
-                client.subscribe(`${CONFIG.MQTT_PREFIX}/status/${u.friendCode}`);
-                client.subscribe(`${CONFIG.MQTT_PREFIX}/presence/${u.friendCode}/+`);
-                client.subscribe(`${CONFIG.MQTT_PREFIX}/profile-update/${u.friendCode}`);
+                client.subscribe(`${CONFIG.MQTT_PREFIX}/status/${u.friendCode}`, { qos: 1 });
+                client.subscribe(`${CONFIG.MQTT_PREFIX}/presence/${u.friendCode}/+`, { qos: 1 });
+                client.subscribe(`${CONFIG.MQTT_PREFIX}/profile-update/${u.friendCode}`, { qos: 1 });
+                client.subscribe(`${CONFIG.MQTT_PREFIX}/directory/${u.friendCode}`, { qos: 1 });
             }
-        });
-    },
-
-    subscribeRooms() {
-        if (!state.mqttConnected || !state.mqttClient) return;
-        state.db.users.forEach(u => {
-            if (u.friendCode) E2E.subscribeRoom(u.friendCode);
         });
     },
 
@@ -486,8 +463,11 @@ const MQTT = {
         const card = {
             id: state.currentUser.id, code: state.currentUser.friendCode,
             name: state.currentUser.name, color: state.currentUser.color,
-            bio: state.currentUser.bio || '', status: state.currentUser.status || 'online',
-            avatar: state.currentUser.avatar || null, ts: Util.now()
+            bio: state.currentUser.bio || '',
+            status: state.currentUser.status || 'online',
+            online: true,
+            avatar: state.currentUser.avatar || null,
+            ts: Util.now()
         };
         try {
             state.mqttClient.publish(
@@ -504,7 +484,12 @@ const MQTT = {
         try {
             state.mqttClient.publish(
                 `${CONFIG.MQTT_PREFIX}/status/${state.currentUser.friendCode}`,
-                JSON.stringify({ code: state.currentUser.friendCode, status, ts: Util.now() }),
+                JSON.stringify({
+                    code: state.currentUser.friendCode,
+                    status,
+                    online: true,
+                    ts: Util.now()
+                }),
                 { retain: true, qos: 1 }
             );
         } catch {}
@@ -515,8 +500,13 @@ const MQTT = {
         try {
             state.mqttClient.publish(
                 `${CONFIG.MQTT_PREFIX}/presence/${state.currentUser.friendCode}/${state.currentUser.friendCode}`,
-                JSON.stringify({ code: state.currentUser.friendCode, status: state.currentUser.status || 'online', ts: Util.now() }),
-                { qos: 1 }
+                JSON.stringify({
+                    code: state.currentUser.friendCode,
+                    status: state.currentUser.status || 'online',
+                    online: true,
+                    ts: Util.now()
+                }),
+                { retain: true, qos: 1 }
             );
         } catch {}
     },
@@ -539,10 +529,27 @@ const MQTT = {
     publishToQueue(msg, toCode) {
         if (!state.mqttConnected || !state.mqttClient) return false;
         try {
+            /* Облегчённый payload: вложения отдельно */
+            const lightMsg = {
+                id: msg.id, from: msg.from, to: msg.to,
+                text: msg.text || '', ts: msg.ts,
+                _readBy: msg._readBy,
+                _e2e: msg._e2e,
+                _groupId: msg._groupId
+            };
+            if (msg.attachment) {
+                lightMsg._hasAttachment = true;
+                const rid = Crypto.roomIdFor(state.currentUser.friendCode, toCode);
+                state.mqttClient.publish(
+                    `${CONFIG.MQTT_PREFIX}/attachment/${rid}/${msg.id}`,
+                    JSON.stringify({ attachment: msg.attachment }),
+                    { retain: true, qos: 1 }
+                );
+            }
             state.mqttClient.publish(
                 `${CONFIG.MQTT_PREFIX}/queue/${toCode}/${msg.id}`,
                 JSON.stringify({
-                    message: msg,
+                    message: lightMsg,
                     from: {
                         id: state.currentUser.id, code: state.currentUser.friendCode,
                         name: state.currentUser.name, color: state.currentUser.color,
@@ -681,11 +688,14 @@ const MQTT = {
         if (prefix !== CONFIG.MQTT_PREFIX) return;
         const category = parts[2];
 
-        /* Каталог */
+        /* Каталог — обновляем Directory И Presence */
         if (category === 'directory' && parts[3]) {
             const code = parts[3];
             if (data && data.code === code) {
                 Directory.put(code, data);
+                if (state.db.users.some(u => u.friendCode === code)) {
+                    Presence.update(code, data.status || 'online', data.ts || Util.now());
+                }
                 const pending = state.pendingLookups.get(code);
                 if (pending) {
                     clearTimeout(pending.timer);
@@ -703,7 +713,9 @@ const MQTT = {
                 JSON.stringify({
                     code: myCode, id: state.currentUser.id, name: state.currentUser.name,
                     color: state.currentUser.color, bio: state.currentUser.bio || '',
-                    avatar: state.currentUser.avatar || null, ts: Util.now()
+                    avatar: state.currentUser.avatar || null,
+                    status: state.currentUser.status || 'online',
+                    online: true, ts: Util.now()
                 }),
                 { qos: 1 }
             );
@@ -796,7 +808,7 @@ const MQTT = {
 };
 
 /* =====================================================================
-   PRESENCE
+   PRESENCE (исправлено: fallback на Directory)
    ===================================================================== */
 const Presence = {
     update(code, status, ts) {
@@ -804,17 +816,37 @@ const Presence = {
         UI.renderContacts();
         if (state.activePeerId) UI.updateChatStatus();
     },
+
     get(user) {
         if (!user) return 'offline';
         if (user.id === CONFIG.AI_ID) return 'online';
         const code = user.friendCode;
+
+        /* 1. presenceMap (MQTT presence) */
         if (code && state.presenceMap.has(code)) {
             const p = state.presenceMap.get(code);
             if (Util.now() - p.ts < 60000) return p.status;
         }
-        if (!user._remote && this.isLocalOnline(user.id)) return user.status || 'online';
+
+        /* 2. Fallback: карточка в Directory */
+        if (code) {
+            const cached = Directory.get(code);
+            if (cached && cached.ts) {
+                const age = Util.now() - cached.ts;
+                if (age < CONFIG.PRESENCE_FRESH_MS) {
+                    return cached.status || 'online';
+                }
+            }
+        }
+
+        /* 3. Локальный пользователь */
+        if (!user._remote && this.isLocalOnline(user.id)) {
+            return user.status || 'online';
+        }
+
         return 'offline';
     },
+
     isLocalOnline(userId) {
         if (userId === CONFIG.AI_ID) return true;
         try {
@@ -822,6 +854,7 @@ const Presence = {
             return map[userId] && (Util.now() - map[userId] < CONFIG.PRESENCE_TIMEOUT);
         } catch { return false; }
     },
+
     ping() {
         if (!state.currentUser) return;
         try {
@@ -859,8 +892,10 @@ const Friends = {
         Store.save(state.db);
         Directory.put(data.fromCode, {
             id: remoteUser.id, code: data.fromCode, name: remoteUser.name,
-            color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar
+            color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar,
+            status: 'online', online: true
         });
+        Presence.update(data.fromCode, 'online', Util.now());
         MQTT.publishFriendAccept(data.fromCode, data.fromUser);
         Toast.show(`🔔 ${remoteUser.name} добавил(а) вас`, 'friend');
         UI.renderContacts();
@@ -870,7 +905,9 @@ const Friends = {
         state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/status/${data.fromCode}`);
         state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/presence/${data.fromCode}/+`);
         state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/profile-update/${data.fromCode}`);
+        state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/directory/${data.fromCode}`);
     },
+
     handleAccept(data) {
         if (!state.currentUser || !data.fromCode) return;
         state.db = Store.load();
@@ -895,8 +932,10 @@ const Friends = {
         Store.save(state.db);
         Directory.put(data.fromCode, {
             id: remoteUser.id, code: data.fromCode, name: remoteUser.name,
-            color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar
+            color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar,
+            status: 'online', online: true
         });
+        Presence.update(data.fromCode, 'online', Util.now());
         UI.renderContacts();
         App.broadcast('db-update');
         Toast.show(`✅ ${remoteUser.name} подтвердил(а) дружбу`, 'friend');
@@ -961,6 +1000,7 @@ const E2E = {
             msg._status = 'delivered';
             state.db.messages.push(msg);
             Store.save(state.db);
+            Presence.update(data.from, 'online', Util.now());
             Messages.handleIncoming(msg);
             UI.renderContacts();
             if (state.activePeerId === msg.from) UI.renderMessages();
@@ -1029,6 +1069,7 @@ const E2E = {
             msg._status = 'delivered';
             state.db.messages.push(msg);
             Store.save(state.db);
+            Presence.update(data.from, 'online', Util.now());
             Messages.handleIncoming(msg);
             UI.renderContacts();
             if (state.activePeerId === groupId) UI.renderMessages();
@@ -1039,7 +1080,7 @@ const E2E = {
 };
 
 /* =====================================================================
-   MESSAGES
+   MESSAGES (исправлено: вложения, presence, финализация)
    ===================================================================== */
 const Messages = {
     startAckTimer(msgId, toCode, msg) {
@@ -1055,12 +1096,52 @@ const Messages = {
         }, CONFIG.ACK_TIMEOUT);
         state.ackTimers.set(msgId, timer);
     },
+
     handleQueued(data, msgId) {
         if (!state.currentUser || !data.message) return;
         const msg = data.message;
         const fromCode = data.from?.code;
         if (!fromCode) return;
 
+        state.db = Store.load();
+        if (state.db.messages.some(m => m.id === msg.id)) {
+            MQTT.publishAck(msg.id, fromCode);
+            try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/queue/${state.currentUser.friendCode}/${msgId}`, '', { retain: true }); } catch {}
+            return;
+        }
+
+        /* Если есть вложение — сначала заберём его из отдельного топика */
+        if (msg._hasAttachment) {
+            const rid = Crypto.roomIdFor(fromCode, state.currentUser.friendCode);
+            const attTopic = `${CONFIG.MQTT_PREFIX}/attachment/${rid}/${msg.id}`;
+            const handler = (topic, payload) => {
+                if (topic !== attTopic) return;
+                try {
+                    const attData = JSON.parse(payload.toString());
+                    if (attData.attachment) {
+                        msg.attachment = attData.attachment;
+                        delete msg._hasAttachment;
+                        try { state.mqttClient.removeListener('message', handler); } catch {}
+                        try { state.mqttClient.unsubscribe(attTopic); } catch {}
+                        try { state.mqttClient.publish(attTopic, '', { retain: true }); } catch {}
+                        this.finalizeQueued(msg, data, fromCode, msgId);
+                    }
+                } catch (e) { console.warn('[MSG] attachment parse error:', e); }
+            };
+            state.mqttClient.subscribe(attTopic, { qos: 1 });
+            state.mqttClient.on('message', handler);
+            setTimeout(() => {
+                if (msg._hasAttachment) {
+                    try { state.mqttClient.removeListener('message', handler); } catch {}
+                    this.finalizeQueued(msg, data, fromCode, msgId);
+                }
+            }, 3000);
+        } else {
+            this.finalizeQueued(msg, data, fromCode, msgId);
+        }
+    },
+
+    finalizeQueued(msg, data, fromCode, msgId) {
         state.db = Store.load();
         if (state.db.messages.some(m => m.id === msg.id)) {
             MQTT.publishAck(msg.id, fromCode);
@@ -1082,7 +1163,8 @@ const Messages = {
             state.db.users.push(remoteUser);
             Directory.put(fromCode, {
                 id: remoteUser.id, code: fromCode, name: remoteUser.name,
-                color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar
+                color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar,
+                status: 'online', online: true
             });
         }
 
@@ -1090,6 +1172,10 @@ const Messages = {
         msg._status = 'delivered';
         state.db.messages.push(msg);
         Store.save(state.db);
+
+        /* Обновляем presence отправителя — он точно онлайн */
+        Presence.update(fromCode, 'online', Util.now());
+
         MQTT.publishAck(msg.id, fromCode);
         try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/queue/${state.currentUser.friendCode}/${msgId}`, '', { retain: true }); } catch {}
 
@@ -1099,16 +1185,19 @@ const Messages = {
         Notifications.show(data.from?.name || 'Новое сообщение', msg.text || '📎 Вложение');
         Toast.show(`📬 Новое сообщение от ${data.from?.name || 'пользователя'}`, 'friend');
     },
+
     handleAck(data, msgId) {
         const isRead = msgId.startsWith('read_');
         const actualId = isRead ? msgId.replace('read_', '') : msgId;
         state.db = Store.load();
         const msg = state.db.messages.find(m => m.id === actualId);
         if (msg) {
-            if (isRead) { if (msg._status !== 'read') { msg._status = 'read'; Store.save(state.db); } }
-            else {
+            if (isRead) {
+                if (msg._status !== 'read') { msg._status = 'read'; Store.save(state.db); }
+            } else {
                 if (msg._status !== 'read') {
-                    msg._status = 'delivered'; msg._delivered = true;
+                    msg._status = 'delivered';
+                    msg._delivered = true;
                     delete msg._pending;
                     Store.save(state.db);
                 }
@@ -1129,6 +1218,7 @@ const Messages = {
             UI.renderMessages();
         }
     },
+
     handleIncoming(msg) {
         if (!state.currentUser) return;
         if (msg.from !== state.currentUser.id && msg.to !== state.currentUser.id) return;
@@ -1179,7 +1269,13 @@ const P2P = {
         if (!user) return;
         state.db = Store.load();
         const existing = state.db.users.find(u => u.friendCode === peerCode);
-        if (existing) { existing._p2p = true; existing._remote = true; Store.save(state.db); UI.renderContacts(); return; }
+        if (existing) {
+            existing._p2p = true;
+            existing._remote = true;
+            Store.save(state.db);
+            UI.renderContacts();
+            return;
+        }
         state.db.p2pPeers = state.db.p2pPeers || {};
         state.db.p2pPeers[user.id] = {
             id: user.id, name: user.name, color: user.color || '#2563eb',
@@ -1392,7 +1488,8 @@ const UI = {
             const cb = getConversation(state.currentUser.id, b.id);
             return (cb[cb.length - 1]?.ts || 0) - (ca[ca.length - 1]?.ts || 0);
         };
-        pinned.sort(byLastMsg); others.sort(byLastMsg);
+        pinned.sort(byLastMsg);
+        others.sort(byLastMsg);
         onlineStrangers.sort((a, b) => a.name.localeCompare(b.name));
         pendingRequests.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
@@ -1427,7 +1524,8 @@ const UI = {
 
         const pinnedWrap = document.getElementById('pinnedSection');
         const othersWrap = document.getElementById('othersSection');
-        pinnedWrap.innerHTML = ''; othersWrap.innerHTML = '';
+        pinnedWrap.innerHTML = '';
+        othersWrap.innerHTML = '';
 
         if (pinned.length === 0 && others.length === 0 && onlineStrangers.length === 0 && pendingRequests.length === 0 && !filter) {
             othersWrap.innerHTML = '<div style="padding:2rem 1rem;text-align:center;color:var(--text-muted);font-size:.85rem;line-height:1.6;">Нажмите ➕ и введите код дружбы — чат появится автоматически</div>';
@@ -1554,7 +1652,10 @@ const UI = {
         const isRemote = !!peer._remote || !!peer._p2p;
 
         let hasP2P = false;
-        if (peer.friendCode) { const entry = state.p2pPeers.get(peer.friendCode); hasP2P = entry && entry.connected; }
+        if (peer.friendCode) {
+            const entry = state.p2pPeers.get(peer.friendCode);
+            hasP2P = entry && entry.connected;
+        }
 
         let badgeClass = statusInfo.className;
         let badgeLabel = '';
@@ -1590,8 +1691,14 @@ const UI = {
             </div>
             <button class="pin-btn ${pinned ? 'active' : ''}" title="${pinned ? 'Открепить' : 'Закрепить'}">${pinned ? '📌' : '📍'}</button>
         `;
-        el.addEventListener('click', (e) => { if (e.target.closest('.pin-btn')) return; App.openChat(peer.id); });
-        el.querySelector('.pin-btn').addEventListener('click', (e) => { e.stopPropagation(); App.togglePin(peer.id); });
+        el.addEventListener('click', (e) => {
+            if (e.target.closest('.pin-btn')) return;
+            App.openChat(peer.id);
+        });
+        el.querySelector('.pin-btn').addEventListener('click', (e) => {
+            e.stopPropagation();
+            App.togglePin(peer.id);
+        });
         return el;
     },
     renderMessages() {
@@ -1715,8 +1822,13 @@ const UI = {
         state.pendingAvatar = state.currentUser.avatar || null;
         state.pendingName = state.currentUser.name;
         const pAv = document.getElementById('profileAvatar');
-        if (state.pendingAvatar) { pAv.innerHTML = `<img src="${state.pendingAvatar}" alt="avatar">`; pAv.style.background = 'transparent'; }
-        else { pAv.textContent = Util.initials(state.pendingName); pAv.style.background = state.pendingColor; }
+        if (state.pendingAvatar) {
+            pAv.innerHTML = `<img src="${state.pendingAvatar}" alt="avatar">`;
+            pAv.style.background = 'transparent';
+        } else {
+            pAv.textContent = Util.initials(state.pendingName);
+            pAv.style.background = state.pendingColor;
+        }
         document.getElementById('profileNameInput').value = state.pendingName;
         document.getElementById('profileBio').value = state.currentUser.bio || '';
         document.getElementById('profileFriendCode').textContent = state.currentUser.friendCode || '—';
@@ -1758,8 +1870,13 @@ const UI = {
                 chip.style.cursor = 'pointer';
                 chip.innerHTML = `<span class="mini-avatar" style="background:${u.color}">${Util.initials(u.name)}</span>${Util.escapeHtml(u.name)}`;
                 chip.addEventListener('click', () => {
-                    if (state.pendingGroupMembers.has(u.friendCode)) { state.pendingGroupMembers.delete(u.friendCode); chip.style.background = ''; }
-                    else { state.pendingGroupMembers.add(u.friendCode); chip.style.background = 'var(--primary-soft)'; }
+                    if (state.pendingGroupMembers.has(u.friendCode)) {
+                        state.pendingGroupMembers.delete(u.friendCode);
+                        chip.style.background = '';
+                    } else {
+                        state.pendingGroupMembers.add(u.friendCode);
+                        chip.style.background = 'var(--primary-soft)';
+                    }
                 });
                 list.appendChild(chip);
             });
@@ -1782,7 +1899,9 @@ const UI = {
    ХЕЛПЕРЫ
    ===================================================================== */
 function getConversation(a, b) {
-    return state.db.messages.filter(m => (m.from === a && m.to === b) || (m.from === b && m.to === a)).sort((x, y) => x.ts - y.ts);
+    return state.db.messages
+        .filter(m => (m.from === a && m.to === b) || (m.from === b && m.to === a))
+        .sort((x, y) => x.ts - y.ts);
 }
 function isPinned(userId, peerId) {
     const pins = (state.db.pins && state.db.pins[userId]) || [];
@@ -1806,17 +1925,37 @@ function markRead(userId, peerId) {
 }
 
 /* =====================================================================
-   AI (сокращённо)
+   AI
    ===================================================================== */
 const AI = {
     greeting() {
         const hour = new Date().getHours();
         const greet = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
         const name = state.currentUser?.name || 'друг';
-        return `${greet}, ${name}! 👋 Я — zero AI.\n\nДобро пожаловать в **zero v17** — мессенджер с E2E и P2P через MQTT.\n\n🔐 E2E-шифрование AES-GCM 256-bit\n💬 Надёжная доставка (retained-очередь + ack)\n🔗 P2P через WebRTC (сигналинг через MQTT)\n🆔 Код дружбы для поиска\n👥 Группы\n🟢 Статусы\n\nСпросите: «инструкция», «мой код», «статистика».`;
+        return `${greet}, ${name}! 👋 Я — zero AI.
+
+Добро пожаловать в **zero v18** — мессенджер с E2E и P2P через MQTT.
+
+🔐 E2E-шифрование AES-GCM 256-bit
+💬 Надёжная доставка (retained-очередь + ack)
+🔗 P2P через WebRTC (сигналинг через MQTT)
+🆔 Код дружбы для поиска
+👥 Группы
+🟢 Статусы (онлайн синхронизируется через MQTT)
+
+Спросите: «инструкция», «мой код», «статистика».`;
     },
     shortGuide() {
-        return `📖 **Инструкция zero v17**\n\n• ➕ — найти по коду дружбы\n• 🔐 — E2E AES-GCM 256\n• 📬 — доставка даже офлайн (retained-очередь)\n• 🔗 — P2P через WebRTC\n• 👥 — группы\n• 🟢 — статусы\n\nНажмите ➕ и введите код друга.`;
+        return `📖 **Инструкция zero v18**
+
+• ➕ — найти по коду дружбы
+• 🔐 — E2E AES-GCM 256
+• 📬 — доставка даже офлайн (retained-очередь)
+• 🔗 — P2P через WebRTC
+• 👥 — группы
+• 🟢 — статусы
+
+Нажмите ➕ и введите код друга.`;
     },
     chips() { return ['📖 Инструкция', '🆔 Мой код', '🔐 Шифрование', '📊 Статистика']; },
     async respond(text) {
@@ -1914,8 +2053,23 @@ const App = {
         Directory.put(state.currentUser.friendCode, {
             id: state.currentUser.id, code: state.currentUser.friendCode,
             name: state.currentUser.name, color: state.currentUser.color,
-            bio: state.currentUser.bio || '', avatar: state.currentUser.avatar || null
+            bio: state.currentUser.bio || '', avatar: state.currentUser.avatar || null,
+            status: state.currentUser.status || 'online', online: true, ts: Util.now()
         });
+
+        /* Множественные публикации presence для гарантии */
+        setTimeout(() => {
+            if (state.mqttConnected) {
+                MQTT.publishOnlinePresence();
+                MQTT.publishDirectoryCard();
+            }
+        }, 1000);
+        setTimeout(() => {
+            if (state.mqttConnected) {
+                MQTT.publishOnlinePresence();
+                MQTT.publishDirectoryCard();
+            }
+        }, 3000);
 
         const hasAIConv = getConversation(state.currentUser.id, CONFIG.AI_ID).length > 0;
         if (!hasAIConv) {
@@ -2022,7 +2176,10 @@ const App = {
         if (animate && document.startViewTransition) document.startViewTransition(doOpen);
         else doOpen();
     },
-    startChatWith(peer) { this.openChat(peer.id); Toast.show(`💬 Чат с ${peer.name} открыт`); },
+    startChatWith(peer) {
+        this.openChat(peer.id);
+        Toast.show(`💬 Чат с ${peer.name} открыт`);
+    },
     togglePin(peerId) {
         if (!state.currentUser) return;
         state.db = Store.load();
@@ -2050,7 +2207,10 @@ const App = {
         const text = input.value.trim();
         if (!text && !state.pendingAttachment) return;
         if (!state.activePeerId) return;
-        if (!RateLimit.check(state.activePeerId)) { Toast.show('⚠️ Слишком много сообщений', 'offline'); return; }
+        if (!RateLimit.check(state.activePeerId)) {
+            Toast.show('⚠️ Слишком много сообщений', 'offline');
+            return;
+        }
 
         state.db = Store.load();
         const isGroup = !!(state.db.groups || []).find(g => g.id === state.activePeerId);
@@ -2211,13 +2371,17 @@ const App = {
                 Store.save(state.db);
                 state.foundUser = localUser;
                 UI.renderContacts();
-            } else state.foundUser = localUser;
+            } else {
+                state.foundUser = localUser;
+            }
 
             Directory.put(found.friendCode, {
                 id: found.id || localUser.id, code: found.friendCode,
                 name: found.name, color: found.color || '#2563eb',
-                bio: found.bio || '', avatar: found.avatar || null
+                bio: found.bio || '', avatar: found.avatar || null,
+                status: 'online', online: true
             });
+            Presence.update(found.friendCode, 'online', Util.now());
 
             MQTT.publishFriendRequest(code, found);
             await E2E.subscribeRoom(code);
@@ -2248,7 +2412,11 @@ const App = {
             }, 3000);
             state.pendingLookups.set(code, { resolve, reject, timer });
             state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/directory/${code}`, { qos: 1 }, (err) => {
-                if (err) { clearTimeout(timer); state.pendingLookups.delete(code); reject(new Error('Ошибка подписки')); }
+                if (err) {
+                    clearTimeout(timer);
+                    state.pendingLookups.delete(code);
+                    reject(new Error('Ошибка подписки'));
+                }
             });
         });
     },
@@ -2425,6 +2593,7 @@ function init() {
             const me = state.db.users.find(u => u.id === state.currentUser.id);
             if (me) { me.status = newStatus; Store.save(state.db); state.currentUser = me; }
             MQTT.publishStatus(newStatus);
+            MQTT.publishOnlinePresence();
             UI.renderMe();
             UI.renderContacts();
             UI.closeModal('statusModal');
@@ -2468,7 +2637,10 @@ function init() {
     });
 
     document.getElementById('btnAttach').addEventListener('click', () => document.getElementById('fileInput').click());
-    document.getElementById('fileInput').addEventListener('change', e => { const f = e.target.files[0]; if (f) App.handleFileSelect(f); });
+    document.getElementById('fileInput').addEventListener('change', e => {
+        const f = e.target.files[0];
+        if (f) App.handleFileSelect(f);
+    });
     document.getElementById('attachRemove').addEventListener('click', () => App.clearAttachment());
 
     document.getElementById('chatPinBtn').addEventListener('click', () => {
@@ -2485,7 +2657,12 @@ function init() {
             P2P.sendTyping();
         }
     });
-    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); App.sendCurrent(); } });
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            App.sendCurrent();
+        }
+    });
     document.getElementById('btnSend').addEventListener('click', () => App.sendCurrent());
 
     document.getElementById('btnLogout').addEventListener('click', () => {
@@ -2493,11 +2670,15 @@ function init() {
         if (state.mqttConnected && state.mqttClient && state.currentUser) {
             try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/online/${state.currentUser.friendCode}`, '', { retain: true }); } catch {}
             try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/status/${state.currentUser.friendCode}`, '', { retain: true }); } catch {}
+            try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/presence/${state.currentUser.friendCode}/${state.currentUser.friendCode}`, '', { retain: true }); } catch {}
         }
         for (const entry of state.p2pPeers.values()) { try { entry.pc.close(); } catch {} }
         state.p2pPeers.clear();
         state.db = Store.load();
-        if (state.session?.token) { delete state.db.sessions[state.session.token]; Store.save(state.db); }
+        if (state.session?.token) {
+            delete state.db.sessions[state.session.token];
+            Store.save(state.db);
+        }
         Store.clearSession();
         localStorage.removeItem(CONFIG.PEER_KEY);
         App.broadcast('db-update');
@@ -2529,7 +2710,7 @@ function init() {
     }
 
     window.zeroDebug = { state, CONFIG, Store, Directory, Outbox, MQTT, P2P, E2E, Messages, Crypto, UI, App, AI, Presence };
-    console.log('%czero v17 (MQTT-only, GitHub Pages ready)', 'color:#2563eb;font-weight:900;font-size:1.5em');
+    console.log('%czero v18 (MQTT-only, presence fixed)', 'color:#2563eb;font-weight:900;font-size:1.5em');
     console.log('Debug: window.zeroDebug');
 }
 
