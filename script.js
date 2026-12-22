@@ -1,6 +1,5 @@
 /* =====================================================================
-   zero v15 — script.js
-   Модульная архитектура: Store → Directory → Crypto → MQTT → P2P → UI → AI
+   zero v17 — чистый MQTT + WebRTC (совместимо с GitHub Pages)
    ===================================================================== */
 
 'use strict';
@@ -22,15 +21,20 @@ const CONFIG = {
     CODE_ALPHABET: 'ABCDEFGHJKMNPQRSTUVWXYZ23456789',
     CODE_LENGTH: 10,
 
-    MQTT_BROKER: 'wss://broker.emqx.io:8084/mqtt',
-    MQTT_PREFIX: 'zero/v1',
+    /* ✅ Несколько брокеров для фолбэка */
+    MQTT_BROKERS: [
+        'wss://broker.emqx.io:8084/mqtt',
+        'wss://test.mosquitto.org:8081/mqtt',
+        'wss://broker.hivemq.com:8884/mqtt'
+    ],
+    MQTT_PREFIX: 'zero/v17',
 
     MAX_FILE_SIZE: 2 * 1024 * 1024,
     MAX_AVATAR_SIZE: 200 * 1024,
     RATE_LIMIT: 30,
     RATE_WINDOW: 60000,
     ACK_TIMEOUT: 10000,
-    PRESENCE_TIMEOUT: 10000,
+    PRESENCE_TIMEOUT: 15000,
     OUTBOX_MAX_AGE: 24 * 3600000,
 
     COLORS: ['#2563eb','#3b82f6','#1d4ed8','#0ea5e9','#6366f1','#4f46e5','#0284c7','#7c3aed','#ec4899','#f59e0b','#10b981','#ef4444'],
@@ -49,7 +53,7 @@ const AI_USER = {
 };
 
 /* =====================================================================
-   ГЛОБАЛЬНОЕ СОСТОЯНИЕ
+   СОСТОЯНИЕ
    ===================================================================== */
 const state = {
     db: null,
@@ -58,6 +62,8 @@ const state = {
     activePeerId: null,
     mqttClient: null,
     mqttConnected: false,
+    mqttBrokerIndex: 0,
+    mqttReconnectTimer: null,
     pendingLookups: new Map(),
     p2pPeers: new Map(),
     ackTimers: new Map(),
@@ -83,32 +89,23 @@ const Util = {
     uid: () => crypto.randomUUID ? crypto.randomUUID() : 'id_' + Date.now().toString(36) + Math.random().toString(36).slice(2),
     now: () => Date.now(),
     delay: ms => new Promise(r => setTimeout(r, ms)),
-
     initials: n => (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase(),
-
-    escapeHtml: s => String(s)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
-
+    escapeHtml: s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'),
     formatTime: ts => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
-
     formatShort: ts => {
         const d = new Date(ts), n = new Date();
         return d.toDateString() === n.toDateString()
             ? d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
             : d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
     },
-
     formatFileSize(bytes) {
         if (bytes < 1024) return bytes + ' Б';
         if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' КБ';
         return (bytes / 1048576).toFixed(1) + ' МБ';
     },
-
     normalizeCode(str) {
         return String(str || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CONFIG.CODE_LENGTH);
     },
-
     generateFriendCode() {
         let code = '';
         const arr = new Uint32Array(CONFIG.CODE_LENGTH);
@@ -116,26 +113,14 @@ const Util = {
         for (let i = 0; i < CONFIG.CODE_LENGTH; i++) code += CONFIG.CODE_ALPHABET[arr[i] % CONFIG.CODE_ALPHABET.length];
         return code;
     },
-
     debounce(fn, ms) {
         let t;
-        return (...args) => {
-            clearTimeout(t);
-            t = setTimeout(() => fn(...args), ms);
-        };
-    },
-
-    throttle(fn, ms) {
-        let last = 0;
-        return (...args) => {
-            const now = Date.now();
-            if (now - last >= ms) { last = now; fn(...args); }
-        };
+        return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
     }
 };
 
 /* =====================================================================
-   УВЕДОМЛЕНИЯ (TOAST)
+   TOAST
    ===================================================================== */
 const Toast = {
     el: null,
@@ -151,7 +136,7 @@ const Toast = {
 };
 
 /* =====================================================================
-   ХРАНИЛИЩЕ (localStorage)
+   STORE
    ===================================================================== */
 const Store = {
     load() {
@@ -165,8 +150,6 @@ const Store = {
                 db.pins = db.pins || {};
                 db.p2pPeers = db.p2pPeers || {};
                 db.groups = db.groups || [];
-
-                // Миграция: генерируем коды для старых пользователей
                 let changed = false;
                 db.users.forEach(u => {
                     if (!u.friendCode || u.friendCode.length !== CONFIG.CODE_LENGTH) {
@@ -181,30 +164,24 @@ const Store = {
                 return db;
             }
         } catch (e) { console.warn('[Store] load error:', e); }
-
         const fresh = { users: [], messages: [], sessions: {}, pins: {}, p2pPeers: {}, groups: [] };
         this.save(fresh);
         return fresh;
     },
-
     save(db) {
         try { localStorage.setItem(CONFIG.DB_KEY, JSON.stringify(db)); }
         catch (e) { console.warn('[Store] save error:', e); }
     },
-
     getSession() {
-        try {
-            const raw = localStorage.getItem(CONFIG.SESSION_KEY);
-            return raw ? JSON.parse(raw) : null;
-        } catch { return null; }
+        try { const raw = localStorage.getItem(CONFIG.SESSION_KEY); return raw ? JSON.parse(raw) : null; }
+        catch { return null; }
     },
-
     setSession(s) { localStorage.setItem(CONFIG.SESSION_KEY, JSON.stringify(s)); },
     clearSession() { localStorage.removeItem(CONFIG.SESSION_KEY); }
 };
 
 /* =====================================================================
-   ДИРЕКТОРИЯ (кэш пользователей)
+   DIRECTORY
    ===================================================================== */
 const Directory = {
     load() {
@@ -235,14 +212,12 @@ const Directory = {
 };
 
 /* =====================================================================
-   OUTBOX (локальная очередь)
+   OUTBOX
    ===================================================================== */
 const Outbox = {
     load() {
-        try {
-            const raw = localStorage.getItem(CONFIG.OUTBOX_KEY);
-            if (raw) return JSON.parse(raw);
-        } catch {}
+        try { const raw = localStorage.getItem(CONFIG.OUTBOX_KEY); if (raw) return JSON.parse(raw); }
+        catch {}
         return [];
     },
     save(list) { localStorage.setItem(CONFIG.OUTBOX_KEY, JSON.stringify(list)); },
@@ -258,7 +233,7 @@ const Outbox = {
 };
 
 /* =====================================================================
-   RATE LIMITER
+   RATE LIMIT
    ===================================================================== */
 const RateLimit = {
     times: {},
@@ -273,7 +248,7 @@ const RateLimit = {
 };
 
 /* =====================================================================
-   ПАРОЛИ (PBKDF2)
+   CRYPTO (PBKDF2 + AES-GCM)
    ===================================================================== */
 const Crypto = {
     async hashPassword(password, saltHex = null) {
@@ -287,7 +262,6 @@ const Crypto = {
         const saltHexOut = [...salt].map(b => b.toString(16).padStart(2, '0')).join('');
         return { salt: saltHexOut, hash: hashHex };
     },
-
     async verifyPassword(password, saltHex, hashHex) {
         const { hash } = await this.hashPassword(password, saltHex);
         if (hash.length !== hashHex.length) return false;
@@ -295,7 +269,6 @@ const Crypto = {
         for (let i = 0; i < hash.length; i++) diff |= hash.charCodeAt(i) ^ hashHex.charCodeAt(i);
         return diff === 0;
     },
-
     roomIdFor(codeA, codeB) {
         const sorted = [codeA, codeB].sort().join(':');
         let hash = 0x811c9dc5;
@@ -305,27 +278,18 @@ const Crypto = {
         }
         return 'room_' + hash.toString(36);
     },
-
     async deriveKey(secretString) {
         const enc = new TextEncoder();
         const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(secretString), 'PBKDF2', false, ['deriveKey']);
         return await crypto.subtle.deriveKey(
             { name: 'PBKDF2', salt: enc.encode('zero-e2e-v1'), iterations: 100000, hash: 'SHA-256' },
-            keyMaterial,
-            { name: 'AES-GCM', length: 256 },
-            false,
-            ['encrypt', 'decrypt']
+            keyMaterial, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
         );
     },
-
-    async derivePairKey(codeA, codeB) {
-        return await this.deriveKey([codeA, codeB].sort().join(':'));
-    },
-
+    async derivePairKey(codeA, codeB) { return await this.deriveKey([codeA, codeB].sort().join(':')); },
     async deriveGroupKey(groupId, memberCodes) {
         return await this.deriveKey([...memberCodes].sort().join(':') + ':group:' + groupId);
     },
-
     async encryptJSON(key, obj) {
         const enc = new TextEncoder();
         const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -336,7 +300,6 @@ const Crypto = {
         combined.set(new Uint8Array(ciphertext), iv.length);
         return btoa(String.fromCharCode(...combined));
     },
-
     async decryptJSON(key, base64) {
         try {
             const bin = atob(base64);
@@ -351,68 +314,67 @@ const Crypto = {
 };
 
 /* =====================================================================
-   MQTT (сетевое взаимодействие)
+   MQTT — ядро сетевого взаимодействия
+   ✅ Исправления:
+   - Зафиксированная версия MQTT.js 5.3.5
+   - Явный path: '/mqtt'
+   - 3 брокера с фолбэком
+   - Уникальный clientId
+   - Авто-reconnect с ротацией брокеров
    ===================================================================== */
 const MQTT = {
-    setStatus(state, text) {
+    setStatus(state_, text) {
         const el = document.getElementById('netStatus');
         const txt = document.getElementById('netStatusText');
         if (!el || !txt) return;
-        el.className = 'net-status ' + (state || '');
+        el.className = 'net-status ' + (state_ || '');
         txt.textContent = text;
     },
 
     connect() {
         if (state.mqttClient && state.mqttClient.connected) return;
-        if (typeof mqtt === 'undefined') { this.setStatus('error', 'Не удалось загрузить MQTT'); return; }
+        if (typeof mqtt === 'undefined') {
+            this.setStatus('error', 'MQTT-клиент не загружен');
+            console.error('[MQTT] mqtt.js not loaded');
+            return;
+        }
 
-        this.setStatus('connecting', 'Подключение к серверу...');
+        const brokerUrl = CONFIG.MQTT_BROKERS[state.mqttBrokerIndex % CONFIG.MQTT_BROKERS.length];
+        this.setStatus('connecting', 'Подключение к ' + new URL(brokerUrl).host + '...');
 
         const clientId = 'zero_' + (state.currentUser?.friendCode || Util.uid()) + '_' + Math.random().toString(36).slice(2, 8);
 
+        console.log('[MQTT] Connecting to:', brokerUrl, 'clientId:', clientId);
+
         try {
-            state.mqttClient = mqtt.connect(CONFIG.MQTT_BROKER, {
-                clientId, clean: true, reconnectPeriod: 3000, connectTimeout: 8000
+            /* ✅ Ключевые исправления:
+               1. Используется mqtt.js 5.3.5 (без бага path)
+               2. Явно указан path: '/mqtt'
+               3. clean: true — без сохранения сессии
+               4. reconnectPeriod: 0 — управляем вручную для ротации брокеров
+            */
+            state.mqttClient = mqtt.connect(brokerUrl, {
+                clientId,
+                clean: true,
+                connectTimeout: 10000,
+                reconnectPeriod: 0,  /* Ручное управление */
+                keepalive: 60,
+                protocolVersion: 4,
+                path: '/mqtt'  /* ✅ Явный путь — исправляет баг 5.6.0+ */
             });
-        } catch (e) { this.setStatus('error', 'Сервер недоступен'); return; }
+        } catch (e) {
+            console.error('[MQTT] connect error:', e);
+            this.handleConnectionFailure();
+            return;
+        }
 
         const client = state.mqttClient;
 
         client.on('connect', () => {
             state.mqttConnected = true;
-            console.log('[MQTT] connected');
+            console.log('✅ [MQTT] Connected to', brokerUrl);
             this.setStatus('connected', 'Подключено · поиск мгновенный');
-
-            const me = state.currentUser;
-            if (!me) return;
-            const code = me.friendCode;
-
-            // Подписки
-            const subs = [
-                `lookup/${code}`, `queue/${code}/+`, `ack/${code}/+`,
-                `friend-request/${code}`, `friend-accept/${code}`,
-                `p2p/${code}/offer`, `p2p/${code}/answer`, `p2p/${code}/ice`,
-                `status/${code}`, `presence/${code}/+`, `profile-update/${code}`
-            ];
-            subs.forEach(s => client.subscribe(`${CONFIG.MQTT_PREFIX}/${s}`));
-
-            this.subscribeForContacts();
-            this.subscribeForGroups();
-
-            this.publishDirectoryCard();
-            this.publishStatus(me.status || 'online');
-
-            client.publish(
-                `${CONFIG.MQTT_PREFIX}/online/${code}`,
-                JSON.stringify({ code, name: me.name, color: me.color, bio: me.bio || '', status: me.status || 'online', ts: Util.now() }),
-                { retain: true, qos: 1 }
-            );
-
-            setTimeout(() => this.flushOutbox(), 500);
-            if (state.outboxTimer) clearInterval(state.outboxTimer);
-            state.outboxTimer = setInterval(() => this.flushOutbox(), 5000);
-
-            setInterval(() => this.publishOnlinePresence(), 30000);
+            this.onConnected();
         });
 
         client.on('message', (topic, payload) => {
@@ -422,11 +384,81 @@ const MQTT = {
             } catch (e) { console.warn('[MQTT] parse error:', e); }
         });
 
-        client.on('error', () => this.setStatus('error', 'Ошибка соединения'));
-        client.on('close', () => {
-            state.mqttConnected = false;
-            this.setStatus('connecting', 'Переподключение...');
+        client.on('error', (err) => {
+            console.error('[MQTT] error:', err.message);
+            this.setStatus('error', 'Ошибка: ' + err.message);
         });
+
+        client.on('close', () => {
+            if (state.mqttConnected) {
+                state.mqttConnected = false;
+                console.warn('[MQTT] Connection closed');
+                this.setStatus('connecting', 'Соединение потеряно...');
+            }
+            this.handleConnectionFailure();
+        });
+
+        client.on('offline', () => {
+            state.mqttConnected = false;
+            console.warn('[MQTT] Offline');
+        });
+    },
+
+    handleConnectionFailure() {
+        if (state.mqttReconnectTimer) clearTimeout(state.mqttReconnectTimer);
+        /* Ротация брокеров */
+        state.mqttBrokerIndex = (state.mqttBrokerIndex + 1) % CONFIG.MQTT_BROKERS.length;
+        const nextBroker = CONFIG.MQTT_BROKERS[state.mqttBrokerIndex];
+        console.log('[MQTT] Trying next broker:', nextBroker);
+
+        state.mqttReconnectTimer = setTimeout(() => {
+            /* Принудительно закрываем старый клиент */
+            if (state.mqttClient) {
+                try { state.mqttClient.end(true); } catch {}
+                state.mqttClient = null;
+            }
+            this.connect();
+        }, 3000);
+    },
+
+    onConnected() {
+        const me = state.currentUser;
+        if (!me) return;
+        const code = me.friendCode;
+
+        /* Подписки */
+        const topics = [
+            `${CONFIG.MQTT_PREFIX}/lookup/${code}`,
+            `${CONFIG.MQTT_PREFIX}/reply/${code}`,
+            `${CONFIG.MQTT_PREFIX}/queue/${code}/+`,
+            `${CONFIG.MQTT_PREFIX}/ack/${code}/+`,
+            `${CONFIG.MQTT_PREFIX}/friend-request/${code}`,
+            `${CONFIG.MQTT_PREFIX}/friend-accept/${code}`,
+            `${CONFIG.MQTT_PREFIX}/status/${code}`,
+            `${CONFIG.MQTT_PREFIX}/presence/${code}/+`,
+            `${CONFIG.MQTT_PREFIX}/profile-update/${code}`
+        ];
+        topics.forEach(t => {
+            state.mqttClient.subscribe(t, { qos: 1 }, (err) => {
+                if (err) console.warn('[MQTT] subscribe error:', t, err);
+            });
+        });
+
+        /* Подписка на комнаты для всех контактов */
+        this.subscribeForContacts();
+
+        /* Публикации */
+        this.publishDirectoryCard();
+        this.publishStatus(me.status || 'online');
+        this.publishOnlinePresence();
+
+        /* Запуск flush */
+        setTimeout(() => this.flushOutbox(), 500);
+        if (state.outboxTimer) clearInterval(state.outboxTimer);
+        state.outboxTimer = setInterval(() => this.flushOutbox(), 5000);
+
+        /* Периодическая публикация presence */
+        setInterval(() => this.publishOnlinePresence(), 30000);
     },
 
     subscribeForContacts() {
@@ -441,13 +473,14 @@ const MQTT = {
         });
     },
 
-    subscribeForGroups() {
+    subscribeRooms() {
         if (!state.mqttConnected || !state.mqttClient) return;
-        (state.db.groups || []).forEach(g => {
-            state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/group/${g.id}/message`);
+        state.db.users.forEach(u => {
+            if (u.friendCode) E2E.subscribeRoom(u.friendCode);
         });
     },
 
+    /* === ПУБЛИКАЦИИ === */
     publishDirectoryCard() {
         if (!state.mqttConnected || !state.mqttClient || !state.currentUser) return;
         const card = {
@@ -457,7 +490,11 @@ const MQTT = {
             avatar: state.currentUser.avatar || null, ts: Util.now()
         };
         try {
-            state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/directory/${state.currentUser.friendCode}`, JSON.stringify(card), { retain: true, qos: 1 });
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/directory/${state.currentUser.friendCode}`,
+                JSON.stringify(card),
+                { retain: true, qos: 1 }
+            );
             Directory.put(state.currentUser.friendCode, card);
         } catch (e) { console.warn('[MQTT] publishDirectoryCard error:', e); }
     },
@@ -506,7 +543,11 @@ const MQTT = {
                 `${CONFIG.MQTT_PREFIX}/queue/${toCode}/${msg.id}`,
                 JSON.stringify({
                     message: msg,
-                    from: { id: state.currentUser.id, code: state.currentUser.friendCode, name: state.currentUser.name, color: state.currentUser.color, avatar: state.currentUser.avatar || null },
+                    from: {
+                        id: state.currentUser.id, code: state.currentUser.friendCode,
+                        name: state.currentUser.name, color: state.currentUser.color,
+                        avatar: state.currentUser.avatar || null
+                    },
                     ts: Util.now()
                 }),
                 { retain: true, qos: 1 }
@@ -537,25 +578,111 @@ const MQTT = {
         } catch {}
     },
 
-    flushOutbox() {
-        if (!state.mqttConnected || !state.mqttClient || !state.currentUser) return;
-        const list = Outbox.all();
-        if (list.length === 0) return;
-
-        list.forEach(item => {
-            if (item.acked) { Outbox.remove(item.id); return; }
-            if (Util.now() - item.ts > CONFIG.OUTBOX_MAX_AGE) { Outbox.remove(item.id); return; }
-            this.publishToQueue(item.message, item.toCode);
-        });
+    publishToRoom(peerCode, encryptedPayload) {
+        if (!state.mqttConnected || !state.mqttClient) return false;
+        try {
+            const rid = Crypto.roomIdFor(state.currentUser.friendCode, peerCode);
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/room/${rid}`,
+                JSON.stringify({ encrypted: encryptedPayload, from: state.currentUser.friendCode, ts: Util.now() }),
+                { qos: 1 }
+            );
+            return true;
+        } catch { return false; }
     },
 
+    publishToGroup(groupId, encryptedPayload) {
+        if (!state.mqttConnected || !state.mqttClient) return false;
+        try {
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/group/${groupId}/message`,
+                JSON.stringify({ encrypted: encryptedPayload, from: state.currentUser.friendCode, ts: Util.now() }),
+                { qos: 1 }
+            );
+            return true;
+        } catch { return false; }
+    },
+
+    publishP2P(peerCode, kind, payload) {
+        if (!state.mqttConnected || !state.mqttClient) return false;
+        try {
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/p2p/${peerCode}/${kind}`,
+                JSON.stringify({ from: state.currentUser.friendCode, ...payload }),
+                { qos: 1 }
+            );
+            return true;
+        } catch { return false; }
+    },
+
+    publishLookup(code) {
+        if (!state.mqttConnected || !state.mqttClient) return false;
+        try {
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/lookup/${code}`,
+                JSON.stringify({
+                    searcherCode: state.currentUser.friendCode,
+                    searcherName: state.currentUser.name,
+                    ts: Util.now()
+                }),
+                { qos: 1 }
+            );
+            return true;
+        } catch { return false; }
+    },
+
+    publishFriendRequest(toCode, toUser) {
+        if (!state.mqttConnected || !state.mqttClient) return false;
+        try {
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/friend-request/${toCode}`,
+                JSON.stringify({
+                    fromCode: state.currentUser.friendCode,
+                    fromUser: {
+                        id: state.currentUser.id, name: state.currentUser.name,
+                        color: state.currentUser.color, bio: state.currentUser.bio || '',
+                        avatar: state.currentUser.avatar || null
+                    },
+                    ts: Util.now()
+                }),
+                { qos: 1, retain: true }
+            );
+            return true;
+        } catch { return false; }
+    },
+
+    publishFriendAccept(toCode, toUser) {
+        if (!state.mqttConnected || !state.mqttClient) return false;
+        try {
+            state.mqttClient.publish(
+                `${CONFIG.MQTT_PREFIX}/friend-accept/${toCode}`,
+                JSON.stringify({
+                    fromCode: state.currentUser.friendCode,
+                    fromUser: {
+                        id: state.currentUser.id, name: state.currentUser.name,
+                        color: state.currentUser.color, bio: state.currentUser.bio || '',
+                        avatar: state.currentUser.avatar || null
+                    },
+                    ts: Util.now()
+                }),
+                { qos: 1 }
+            );
+            return true;
+        } catch { return false; }
+    },
+
+    /* === ОБРАБОТКА ВХОДЯЩИХ === */
     handleMessage(topic, data) {
         const parts = topic.split('/');
         const myCode = state.currentUser?.friendCode;
         if (!myCode) return;
 
-        // Каталог
-        if (parts[2] === 'directory' && parts[3]) {
+        const prefix = parts[0] + '/' + parts[1];
+        if (prefix !== CONFIG.MQTT_PREFIX) return;
+        const category = parts[2];
+
+        /* Каталог */
+        if (category === 'directory' && parts[3]) {
             const code = parts[3];
             if (data && data.code === code) {
                 Directory.put(code, data);
@@ -569,8 +696,8 @@ const MQTT = {
             return;
         }
 
-        // Lookup
-        if (topic === `${CONFIG.MQTT_PREFIX}/lookup/${myCode}`) {
+        /* Lookup запрос */
+        if (category === 'lookup' && parts[3] === myCode) {
             state.mqttClient.publish(
                 `${CONFIG.MQTT_PREFIX}/reply/${data.searcherCode}`,
                 JSON.stringify({
@@ -583,7 +710,8 @@ const MQTT = {
             return;
         }
 
-        if (topic === `${CONFIG.MQTT_PREFIX}/reply/${myCode}`) {
+        /* Reply */
+        if (category === 'reply' && parts[3] === myCode) {
             const pending = state.pendingLookups.get(data.code);
             if (pending) {
                 clearTimeout(pending.timer);
@@ -593,16 +721,15 @@ const MQTT = {
             return;
         }
 
-        // Friend requests
-        if (topic === `${CONFIG.MQTT_PREFIX}/friend-request/${myCode}`) { Friends.handleRequest(data); return; }
-        if (topic === `${CONFIG.MQTT_PREFIX}/friend-accept/${myCode}`) { Friends.handleAccept(data); return; }
+        /* Friend request/accept */
+        if (category === 'friend-request' && parts[3] === myCode) { Friends.handleRequest(data); return; }
+        if (category === 'friend-accept' && parts[3] === myCode) { Friends.handleAccept(data); return; }
 
-        // Profile updates
-        if (parts[2] === 'profile-update' && parts[3]) {
-            const code = parts[3];
-            if (data && data.code === code && code !== myCode) {
+        /* Profile updates */
+        if (category === 'profile-update' && parts[3] === myCode) {
+            if (data && data.code && data.code !== myCode) {
                 state.db = Store.load();
-                const user = state.db.users.find(u => u.friendCode === code);
+                const user = state.db.users.find(u => u.friendCode === data.code);
                 if (user) {
                     const changed = user.name !== data.name || user.color !== data.color ||
                                     user.bio !== data.bio || user.avatar !== data.avatar;
@@ -624,37 +751,52 @@ const MQTT = {
             return;
         }
 
-        // Queue
-        if (parts[2] === 'queue' && parts[3] === myCode) { Messages.handleQueued(data, parts[4]); return; }
+        /* Queue */
+        if (category === 'queue' && parts[3] === myCode) { Messages.handleQueued(data, parts[4]); return; }
 
-        // Ack
-        if (parts[2] === 'ack' && parts[3] === myCode) { Messages.handleAck(data, parts[4]); return; }
+        /* Ack */
+        if (category === 'ack' && parts[3] === myCode) { Messages.handleAck(data, parts[4]); return; }
 
-        // E2E rooms
-        if (parts[2] === 'room' && parts[3]) { E2E.handleRoom(parts[3], data); return; }
+        /* Room (E2E) */
+        if (category === 'room' && parts[3]) { E2E.handleRoom(parts[3], data); return; }
 
-        // Groups
-        if (parts[2] === 'group' && parts[3] && parts[4] === 'message') { E2E.handleGroup(parts[3], data); return; }
+        /* Group */
+        if (category === 'group' && parts[3] && parts[4] === 'message') { E2E.handleGroup(parts[3], data); return; }
 
-        // Presence
-        if (parts[2] === 'presence' && parts[3]) {
+        /* Presence */
+        if (category === 'presence' && parts[3]) {
             if (data.code && data.status) Presence.update(data.code, data.status, data.ts || Util.now());
             return;
         }
-        if (parts[2] === 'status' && parts[3]) {
+        if (category === 'status' && parts[3]) {
             if (data.code && data.status) Presence.update(data.code, data.status, data.ts || Util.now());
             return;
         }
 
-        // P2P
-        if (topic === `${CONFIG.MQTT_PREFIX}/p2p/${myCode}/offer`) { P2P.handleOffer(data); return; }
-        if (topic === `${CONFIG.MQTT_PREFIX}/p2p/${myCode}/answer`) { P2P.handleAnswer(data); return; }
-        if (topic === `${CONFIG.MQTT_PREFIX}/p2p/${myCode}/ice`) { P2P.handleIce(data); return; }
+        /* P2P */
+        if (category === 'p2p' && parts[3] === myCode) {
+            if (parts[4] === 'offer') P2P.handleOffer(data);
+            else if (parts[4] === 'answer') P2P.handleAnswer(data);
+            else if (parts[4] === 'ice') P2P.handleIce(data);
+            return;
+        }
+    },
+
+    /* === OUTBOX === */
+    flushOutbox() {
+        if (!state.mqttConnected || !state.mqttClient || !state.currentUser) return;
+        const list = Outbox.all();
+        if (list.length === 0) return;
+        list.forEach(item => {
+            if (item.acked) { Outbox.remove(item.id); return; }
+            if (Util.now() - item.ts > CONFIG.OUTBOX_MAX_AGE) { Outbox.remove(item.id); return; }
+            this.publishToQueue(item.message, item.toCode);
+        });
     }
 };
 
 /* =====================================================================
-   PRESENCE (статусы)
+   PRESENCE
    ===================================================================== */
 const Presence = {
     update(code, status, ts) {
@@ -662,7 +804,6 @@ const Presence = {
         UI.renderContacts();
         if (state.activePeerId) UI.updateChatStatus();
     },
-
     get(user) {
         if (!user) return 'offline';
         if (user.id === CONFIG.AI_ID) return 'online';
@@ -674,7 +815,6 @@ const Presence = {
         if (!user._remote && this.isLocalOnline(user.id)) return user.status || 'online';
         return 'offline';
     },
-
     isLocalOnline(userId) {
         if (userId === CONFIG.AI_ID) return true;
         try {
@@ -682,7 +822,6 @@ const Presence = {
             return map[userId] && (Util.now() - map[userId] < CONFIG.PRESENCE_TIMEOUT);
         } catch { return false; }
     },
-
     ping() {
         if (!state.currentUser) return;
         try {
@@ -697,33 +836,14 @@ const Presence = {
 setInterval(() => Presence.ping(), 4000);
 
 /* =====================================================================
-   FRIENDS (запросы в друзья)
+   FRIENDS
    ===================================================================== */
 const Friends = {
-    sendRequest(toCode, toUser) {
-        if (!state.mqttConnected || !state.mqttClient) return;
-        try {
-            state.mqttClient.publish(
-                `${CONFIG.MQTT_PREFIX}/friend-request/${toCode}`,
-                JSON.stringify({
-                    fromCode: state.currentUser.friendCode,
-                    fromUser: {
-                        id: state.currentUser.id, name: state.currentUser.name,
-                        color: state.currentUser.color, bio: state.currentUser.bio || '',
-                        avatar: state.currentUser.avatar || null
-                    },
-                    ts: Util.now()
-                }),
-                { qos: 1, retain: true }
-            );
-        } catch {}
-    },
-
     handleRequest(data) {
         if (!state.currentUser || !data.fromCode) return;
         state.db = Store.load();
         const existing = state.db.users.find(u => u.friendCode === data.fromCode);
-        if (existing) { this.sendAccept(data.fromCode, data.fromUser); return; }
+        if (existing) { MQTT.publishFriendAccept(data.fromCode, data.fromUser); return; }
 
         const remoteUser = {
             id: data.fromUser?.id || ('remote_' + data.fromCode),
@@ -741,7 +861,7 @@ const Friends = {
             id: remoteUser.id, code: data.fromCode, name: remoteUser.name,
             color: remoteUser.color, bio: remoteUser.bio, avatar: remoteUser.avatar
         });
-        this.sendAccept(data.fromCode, data.fromUser);
+        MQTT.publishFriendAccept(data.fromCode, data.fromUser);
         Toast.show(`🔔 ${remoteUser.name} добавил(а) вас`, 'friend');
         UI.renderContacts();
         App.broadcast('db-update');
@@ -751,26 +871,6 @@ const Friends = {
         state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/presence/${data.fromCode}/+`);
         state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/profile-update/${data.fromCode}`);
     },
-
-    sendAccept(toCode, toUser) {
-        if (!state.mqttConnected || !state.mqttClient) return;
-        try {
-            state.mqttClient.publish(
-                `${CONFIG.MQTT_PREFIX}/friend-accept/${toCode}`,
-                JSON.stringify({
-                    fromCode: state.currentUser.friendCode,
-                    fromUser: {
-                        id: state.currentUser.id, name: state.currentUser.name,
-                        color: state.currentUser.color, bio: state.currentUser.bio || '',
-                        avatar: state.currentUser.avatar || null
-                    },
-                    ts: Util.now()
-                }),
-                { qos: 1 }
-            );
-        } catch {}
-    },
-
     handleAccept(data) {
         if (!state.currentUser || !data.fromCode) return;
         state.db = Store.load();
@@ -781,7 +881,6 @@ const Friends = {
             UI.renderContacts();
             return;
         }
-
         const remoteUser = {
             id: data.fromUser?.id || ('remote_' + data.fromCode),
             name: data.fromUser?.name || 'Пользователь',
@@ -806,7 +905,7 @@ const Friends = {
 };
 
 /* =====================================================================
-   E2E (шифрование)
+   E2E
    ===================================================================== */
 const E2E = {
     async getRoomKey(peerCode) {
@@ -816,18 +915,18 @@ const E2E = {
         state.roomKeys.set(rid, key);
         return key;
     },
-
     async subscribeRoom(peerCode) {
         if (!state.mqttConnected || !state.mqttClient) return;
         const rid = Crypto.roomIdFor(state.currentUser.friendCode, peerCode);
         await this.getRoomKey(peerCode);
-        state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/room/${rid}`, { qos: 1 });
+        state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/room/${rid}`, { qos: 1 }, (err) => {
+            if (err) console.warn('[E2E] subscribe room error:', err);
+            else console.log('[E2E] subscribed to room', rid);
+        });
     },
-
     async publishToRoom(peerCode, msg) {
         if (!state.mqttConnected || !state.mqttClient) return false;
         try {
-            const rid = Crypto.roomIdFor(state.currentUser.friendCode, peerCode);
             const key = await this.getRoomKey(peerCode);
             const encrypted = await Crypto.encryptJSON(key, {
                 type: 'message', message: msg,
@@ -838,15 +937,9 @@ const E2E = {
                 },
                 ts: Util.now()
             });
-            state.mqttClient.publish(
-                `${CONFIG.MQTT_PREFIX}/room/${rid}`,
-                JSON.stringify({ encrypted, from: state.currentUser.friendCode, ts: Util.now() }),
-                { qos: 1 }
-            );
-            return true;
+            return MQTT.publishToRoom(peerCode, encrypted);
         } catch (e) { console.warn('[E2E] publishToRoom error:', e); return false; }
     },
-
     async handleRoom(rid, data) {
         if (!data.encrypted || !data.from) return;
         const peer = state.db.users.find(u => u.friendCode === data.from);
@@ -874,11 +967,7 @@ const E2E = {
             Notifications.show(decrypted.from?.name || 'Новое сообщение', msg.text || '📎 Вложение');
             MQTT.publishAck(msg.id, data.from);
         }
-
-        if (decrypted.type === 'typing') {
-            if (peer.id === state.activePeerId) UI.showTyping();
-        }
-
+        if (decrypted.type === 'typing' && peer.id === state.activePeerId) UI.showTyping();
         if (decrypted.type === 'read' && decrypted.msgId) {
             state.db = Store.load();
             const m = state.db.messages.find(x => x.id === decrypted.msgId);
@@ -889,7 +978,6 @@ const E2E = {
             }
         }
     },
-
     async getGroupKey(group) {
         if (state.groupKeys.has(group.id)) return state.groupKeys.get(group.id);
         const codes = [state.currentUser.friendCode, ...group.memberCodes];
@@ -897,13 +985,11 @@ const E2E = {
         state.groupKeys.set(group.id, key);
         return key;
     },
-
     async subscribeGroup(group) {
         if (!state.mqttConnected || !state.mqttClient) return;
         await this.getGroupKey(group);
         state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/group/${group.id}/message`, { qos: 1 });
     },
-
     async publishToGroup(group, msg) {
         if (!state.mqttConnected || !state.mqttClient) return false;
         try {
@@ -917,20 +1003,15 @@ const E2E = {
                 },
                 ts: Util.now()
             });
-            state.mqttClient.publish(
-                `${CONFIG.MQTT_PREFIX}/group/${group.id}/message`,
-                JSON.stringify({ encrypted, from: state.currentUser.friendCode, ts: Util.now() }),
-                { qos: 1 }
-            );
+            MQTT.publishToGroup(group.id, encrypted);
             group.memberCodes.forEach(mc => {
                 if (mc !== state.currentUser.friendCode) {
                     MQTT.publishToQueue({ ...msg, _groupId: group.id, _e2e: true }, mc);
                 }
             });
             return true;
-        } catch (e) { console.warn('[E2E] publishToGroup error:', e); return false; }
+        } catch (e) { return false; }
     },
-
     async handleGroup(groupId, data) {
         if (!data.encrypted || !data.from) return;
         const group = (state.db.groups || []).find(g => g.id === groupId);
@@ -938,16 +1019,12 @@ const E2E = {
         const key = await this.getGroupKey(group);
         const decrypted = await Crypto.decryptJSON(key, data.encrypted);
         if (!decrypted) return;
-
         if (decrypted.type === 'message' && decrypted.message) {
             const msg = decrypted.message;
             msg._e2e = true;
             msg._groupId = groupId;
             state.db = Store.load();
-            if (state.db.messages.some(m => m.id === msg.id)) {
-                MQTT.publishAck(msg.id, data.from);
-                return;
-            }
+            if (state.db.messages.some(m => m.id === msg.id)) { MQTT.publishAck(msg.id, data.from); return; }
             msg._delivered = true;
             msg._status = 'delivered';
             state.db.messages.push(msg);
@@ -962,7 +1039,7 @@ const E2E = {
 };
 
 /* =====================================================================
-   MESSAGES (доставка + ack + ретрай)
+   MESSAGES
    ===================================================================== */
 const Messages = {
     startAckTimer(msgId, toCode, msg) {
@@ -978,7 +1055,6 @@ const Messages = {
         }, CONFIG.ACK_TIMEOUT);
         state.ackTimers.set(msgId, timer);
     },
-
     handleQueued(data, msgId) {
         if (!state.currentUser || !data.message) return;
         const msg = data.message;
@@ -992,7 +1068,6 @@ const Messages = {
             return;
         }
 
-        // Автосоздание контакта
         if (!state.db.users.some(u => u.friendCode === fromCode)) {
             const remoteUser = {
                 id: data.from.id || ('remote_' + fromCode),
@@ -1024,17 +1099,14 @@ const Messages = {
         Notifications.show(data.from?.name || 'Новое сообщение', msg.text || '📎 Вложение');
         Toast.show(`📬 Новое сообщение от ${data.from?.name || 'пользователя'}`, 'friend');
     },
-
     handleAck(data, msgId) {
         const isRead = msgId.startsWith('read_');
         const actualId = isRead ? msgId.replace('read_', '') : msgId;
-
         state.db = Store.load();
         const msg = state.db.messages.find(m => m.id === actualId);
         if (msg) {
-            if (isRead) {
-                if (msg._status !== 'read') { msg._status = 'read'; Store.save(state.db); }
-            } else {
+            if (isRead) { if (msg._status !== 'read') { msg._status = 'read'; Store.save(state.db); } }
+            else {
                 if (msg._status !== 'read') {
                     msg._status = 'delivered'; msg._delivered = true;
                     delete msg._pending;
@@ -1042,8 +1114,6 @@ const Messages = {
                 }
             }
         }
-
-        // Убираем из Outbox
         const out = Outbox.get(actualId);
         if (out) {
             out.acked = true;
@@ -1055,26 +1125,21 @@ const Messages = {
             clearTimeout(state.ackTimers.get(actualId));
             state.ackTimers.delete(actualId);
         }
-
         if (state.activePeerId && msg && (msg.from === state.activePeerId || msg.to === state.activePeerId || msg._groupId === state.activePeerId)) {
             UI.renderMessages();
         }
     },
-
     handleIncoming(msg) {
         if (!state.currentUser) return;
         if (msg.from !== state.currentUser.id && msg.to !== state.currentUser.id) return;
         const peerId = msg.from === state.currentUser.id ? msg.to : msg.from;
-        if (peerId === state.activePeerId) {
-            markRead(state.currentUser.id, peerId);
-            UI.renderMessages();
-        }
+        if (peerId === state.activePeerId) { markRead(state.currentUser.id, peerId); UI.renderMessages(); }
         UI.renderContacts();
     }
 };
 
 /* =====================================================================
-   P2P (WebRTC)
+   P2P (WebRTC через MQTT-сигналинг)
    ===================================================================== */
 const P2P = {
     RTC_CONFIG: {
@@ -1084,30 +1149,22 @@ const P2P = {
             { urls: 'stun:global.stun.twilio.com:3478' }
         ]
     },
-
     getOrCreate(peerCode, peerUser = null, isInitiator = false) {
         let entry = state.p2pPeers.get(peerCode);
         if (entry) return entry;
-
         const pc = new RTCPeerConnection(this.RTC_CONFIG);
         entry = { pc, channel: null, user: peerUser, peerCode, isInitiator, connected: false };
         state.p2pPeers.set(peerCode, entry);
 
         pc.onicecandidate = (e) => {
-            if (e.candidate && state.mqttConnected && state.mqttClient) {
-                state.mqttClient.publish(
-                    `${CONFIG.MQTT_PREFIX}/p2p/${peerCode}/ice`,
-                    JSON.stringify({ from: state.currentUser.friendCode, candidate: e.candidate }),
-                    { qos: 1 }
-                );
-            }
+            if (e.candidate) MQTT.publishP2P(peerCode, 'ice', { candidate: e.candidate });
         };
 
         pc.onconnectionstatechange = () => {
             if (pc.connectionState === 'connected') {
                 entry.connected = true;
                 this.updateStatus('success', '🔗 P2P соединение установлено');
-                Toast.show('🔗 P2P соединение с ' + (entry.user?.name || 'пиром'), 'p2p');
+                Toast.show('🔗 P2P с ' + (entry.user?.name || 'пиром'), 'p2p');
                 this.savePeer(peerCode, entry.user);
                 MQTT.flushOutbox();
             }
@@ -1118,17 +1175,11 @@ const P2P = {
         };
         return entry;
     },
-
     savePeer(peerCode, user) {
         if (!user) return;
         state.db = Store.load();
         const existing = state.db.users.find(u => u.friendCode === peerCode);
-        if (existing) {
-            existing._p2p = true; existing._remote = true;
-            Store.save(state.db);
-            UI.renderContacts();
-            return;
-        }
+        if (existing) { existing._p2p = true; existing._remote = true; Store.save(state.db); UI.renderContacts(); return; }
         state.db.p2pPeers = state.db.p2pPeers || {};
         state.db.p2pPeers[user.id] = {
             id: user.id, name: user.name, color: user.color || '#2563eb',
@@ -1139,7 +1190,6 @@ const P2P = {
         App.broadcast('db-update');
         UI.renderContacts();
     },
-
     updateStatus(state_, text) {
         const el = document.getElementById('p2pConnectStatus');
         const txt = document.getElementById('p2pConnectText');
@@ -1147,84 +1197,58 @@ const P2P = {
         el.className = 'p2p-connect-status show ' + (state_ || '');
         txt.textContent = text;
     },
-
     async initiate(peerCode, peerUser) {
-        if (!state.mqttConnected || !state.mqttClient) {
-            this.updateStatus('error', 'Нет соединения'); return;
-        }
+        if (!state.mqttConnected) { this.updateStatus('error', 'Нет соединения'); return; }
         this.updateStatus('', '🔗 Установка P2P...');
-
         const entry = this.getOrCreate(peerCode, peerUser, true);
         const pc = entry.pc;
         const channel = pc.createDataChannel('zero', { ordered: true });
         this.setupChannel(entry, channel);
-
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
-        await Util.delay(1500);
-
-        state.mqttClient.publish(
-            `${CONFIG.MQTT_PREFIX}/p2p/${peerCode}/offer`,
-            JSON.stringify({
-                from: state.currentUser.friendCode,
-                fromUser: {
-                    id: state.currentUser.id, name: state.currentUser.name,
-                    color: state.currentUser.color, avatar: state.currentUser.avatar || null
-                },
-                sdp: pc.localDescription
-            }),
-            { qos: 1 }
-        );
+        await Util.delay(500);
+        MQTT.publishP2P(peerCode, 'offer', {
+            fromUser: {
+                id: state.currentUser.id, name: state.currentUser.name,
+                color: state.currentUser.color, avatar: state.currentUser.avatar || null
+            },
+            sdp: pc.localDescription
+        });
     },
-
     async handleOffer(data) {
         if (!state.currentUser || !data.from || !data.sdp) return;
         this.updateStatus('', '🔗 Входящее P2P от ' + (data.fromUser?.name || data.from));
         const entry = this.getOrCreate(data.from, data.fromUser, false);
         const pc = entry.pc;
-
         pc.ondatachannel = (e) => this.setupChannel(entry, e.channel);
-
         await pc.setRemoteDescription(data.sdp);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        await Util.delay(1500);
-
-        state.mqttClient.publish(
-            `${CONFIG.MQTT_PREFIX}/p2p/${data.from}/answer`,
-            JSON.stringify({
-                from: state.currentUser.friendCode,
-                fromUser: {
-                    id: state.currentUser.id, name: state.currentUser.name,
-                    color: state.currentUser.color, avatar: state.currentUser.avatar || null
-                },
-                sdp: pc.localDescription
-            }),
-            { qos: 1 }
-        );
+        await Util.delay(500);
+        MQTT.publishP2P(data.from, 'answer', {
+            fromUser: {
+                id: state.currentUser.id, name: state.currentUser.name,
+                color: state.currentUser.color, avatar: state.currentUser.avatar || null
+            },
+            sdp: pc.localDescription
+        });
     },
-
     async handleAnswer(data) {
         if (!data.from || !data.sdp) return;
         const entry = state.p2pPeers.get(data.from);
-        if (!entry) return;
-        try { await entry.pc.setRemoteDescription(data.sdp); } catch (e) {}
+        if (entry) { try { await entry.pc.setRemoteDescription(data.sdp); } catch {} }
     },
-
     async handleIce(data) {
         if (!data.from || !data.candidate) return;
         const entry = state.p2pPeers.get(data.from);
-        if (!entry) return;
-        try { await entry.pc.addIceCandidate(data.candidate); } catch (e) {}
+        if (entry) { try { await entry.pc.addIceCandidate(data.candidate); } catch {} }
     },
-
     setupChannel(entry, channel) {
         entry.channel = channel;
-
         channel.onopen = () => {
             entry.connected = true;
             this.updateStatus('success', '🔗 P2P соединение установлено');
-            Toast.show('🔗 P2P соединение с ' + (entry.user?.name || 'пиром') + ' установлено', 'p2p');
+            Toast.show('🔗 P2P с ' + (entry.user?.name || 'пиром'), 'p2p');
             this.savePeer(entry.peerCode, entry.user);
             try {
                 channel.send(JSON.stringify({
@@ -1237,7 +1261,6 @@ const P2P = {
                 }));
             } catch {}
         };
-
         channel.onmessage = (e) => {
             try {
                 const msg = JSON.parse(e.data);
@@ -1259,19 +1282,12 @@ const P2P = {
                     }
                     return;
                 }
-                if (msg.type === 'ack' && msg.msgId) {
-                    Messages.handleAck({ from: entry.peerCode }, msg.msgId);
-                    return;
-                }
-                if (msg.type === 'typing' && msg.from) {
-                    if (msg.from.id === state.activePeerId) UI.showTyping();
-                }
+                if (msg.type === 'ack' && msg.msgId) { Messages.handleAck({ from: entry.peerCode }, msg.msgId); return; }
+                if (msg.type === 'typing' && msg.from && msg.from.id === state.activePeerId) UI.showTyping();
             } catch {}
         };
-
         channel.onclose = () => { entry.connected = false; };
     },
-
     send(msg) {
         const peer = state.db.users.find(u => u.id === msg.to) || state.db.p2pPeers?.[msg.to];
         if (!peer || !peer.friendCode) return false;
@@ -1282,7 +1298,6 @@ const P2P = {
         }
         return false;
     },
-
     sendTyping() {
         if (!state.activePeerId) return;
         const peer = state.db.users.find(u => u.id === state.activePeerId) || state.db.p2pPeers?.[state.activePeerId];
@@ -1295,7 +1310,7 @@ const P2P = {
 };
 
 /* =====================================================================
-   УВЕДОМЛЕНИЯ (Push)
+   NOTIFICATIONS
    ===================================================================== */
 const Notifications = {
     request() {
@@ -1306,7 +1321,6 @@ const Notifications = {
             });
         }
     },
-
     show(title, body) {
         if (!('Notification' in window)) return;
         if (Notification.permission !== 'granted') return;
@@ -1322,10 +1336,9 @@ const Notifications = {
 };
 
 /* =====================================================================
-   UI (рендеринг)
+   UI
    ===================================================================== */
 const UI = {
-    /* === АВТОРИЗАЦИЯ === */
     switchAuth(mode) {
         state.authMode = mode;
         document.getElementById('tabLogin').classList.toggle('tabs__btn--active', mode === 'login');
@@ -1336,14 +1349,11 @@ const UI = {
             : 'Уже есть аккаунт? Нажмите «Вход».';
         document.getElementById('authError').classList.remove('is-visible');
     },
-
     showAuthError(text) {
         const el = document.getElementById('authError');
         el.textContent = text;
         el.classList.add('is-visible');
     },
-
-    /* === МЕНЮ === */
     renderMe() {
         if (!state.currentUser) return;
         const av = document.getElementById('myAvatar');
@@ -1359,41 +1369,33 @@ const UI = {
         document.getElementById('myStatus').textContent = status.label;
         document.getElementById('myStatusDot').style.background = status.color;
     },
-
-    /* === КОНТАКТЫ === */
     renderContacts(filter = '') {
         if (!state.currentUser) return;
-
         const peers = state.db.users.filter(u => u.id !== state.currentUser.id);
         const filtered = peers.filter(u =>
             u.name.toLowerCase().includes(filter.toLowerCase()) ||
             (u.friendCode && u.friendCode.toLowerCase().includes(filter.toLowerCase()))
         );
-
         const pendingRequests = [], onlineStrangers = [], pinned = [], others = [];
         filtered.forEach(p => {
             const isRemote = !!p._remote || !!p._p2p;
             const conv = getConversation(state.currentUser.id, p.id);
             const hasChat = conv.length > 0;
             const status = Presence.get(p);
-
             if (p._pendingRequest) pendingRequests.push(p);
             else if (status !== 'offline' && !hasChat && !isPinned(state.currentUser.id, p.id) && !isRemote) onlineStrangers.push(p);
             else if (isPinned(state.currentUser.id, p.id)) pinned.push(p);
             else others.push(p);
         });
-
         const byLastMsg = (a, b) => {
             const ca = getConversation(state.currentUser.id, a.id);
             const cb = getConversation(state.currentUser.id, b.id);
             return (cb[cb.length - 1]?.ts || 0) - (ca[ca.length - 1]?.ts || 0);
         };
-        pinned.sort(byLastMsg);
-        others.sort(byLastMsg);
+        pinned.sort(byLastMsg); others.sort(byLastMsg);
         onlineStrangers.sort((a, b) => a.name.localeCompare(b.name));
         pendingRequests.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
-        // AI
         const aiWrap = document.getElementById('aiSection');
         aiWrap.innerHTML = '';
         if (!filter || 'zero ai'.includes(filter.toLowerCase())) {
@@ -1403,14 +1405,9 @@ const UI = {
             div.appendChild(this.buildAIContact());
             aiWrap.appendChild(div);
         }
+        this.renderSection('requestsSection', `🔔 Входящие`, pendingRequests, p => this.buildRequestContact(p));
+        this.renderSection('onlineSection', `🌐 Онлайн`, onlineStrangers, p => this.buildOnlineContact(p));
 
-        // Requests
-        this.renderSection('requestsSection', `🔔 Входящие`, pendingRequests, p => this.buildRequestContact(p), filter);
-
-        // Online
-        this.renderSection('onlineSection', `🌐 Онлайн`, onlineStrangers, p => this.buildOnlineContact(p), filter);
-
-        // Groups
         const groupsWrap = document.getElementById('groupsSection');
         if (groupsWrap) {
             groupsWrap.innerHTML = '';
@@ -1430,14 +1427,12 @@ const UI = {
 
         const pinnedWrap = document.getElementById('pinnedSection');
         const othersWrap = document.getElementById('othersSection');
-        pinnedWrap.innerHTML = '';
-        othersWrap.innerHTML = '';
+        pinnedWrap.innerHTML = ''; othersWrap.innerHTML = '';
 
         if (pinned.length === 0 && others.length === 0 && onlineStrangers.length === 0 && pendingRequests.length === 0 && !filter) {
             othersWrap.innerHTML = '<div style="padding:2rem 1rem;text-align:center;color:var(--text-muted);font-size:.85rem;line-height:1.6;">Нажмите ➕ и введите код дружбы — чат появится автоматически</div>';
             return;
         }
-
         if (pinned.length > 0) {
             const label = document.createElement('div');
             label.className = 'section-label';
@@ -1449,7 +1444,6 @@ const UI = {
             pinned.forEach(p => wrap.appendChild(this.buildContact(p)));
             pinnedWrap.appendChild(wrap);
         }
-
         if (others.length > 0) {
             if (pinned.length > 0) {
                 const label = document.createElement('div');
@@ -1464,8 +1458,7 @@ const UI = {
             othersWrap.appendChild(wrap);
         }
     },
-
-    renderSection(id, title, list, builder, filter) {
+    renderSection(id, title, list, builder) {
         const wrap = document.getElementById(id);
         if (!wrap) return;
         wrap.innerHTML = '';
@@ -1480,7 +1473,6 @@ const UI = {
         list.forEach(p => div.appendChild(builder(p)));
         wrap.appendChild(div);
     },
-
     buildAIContact() {
         const conv = getConversation(state.currentUser.id, CONFIG.AI_ID);
         const last = conv[conv.length - 1];
@@ -1497,7 +1489,6 @@ const UI = {
         el.addEventListener('click', () => App.openChat(CONFIG.AI_ID));
         return el;
     },
-
     buildRequestContact(peer) {
         const el = document.createElement('div');
         el.className = 'contact new-request';
@@ -1517,7 +1508,6 @@ const UI = {
         });
         return el;
     },
-
     buildOnlineContact(peer) {
         const status = Presence.get(peer);
         const statusInfo = CONFIG.STATUS[status] || CONFIG.STATUS.offline;
@@ -1534,7 +1524,6 @@ const UI = {
         el.addEventListener('click', () => App.startChatWith(peer));
         return el;
     },
-
     buildGroupContact(group) {
         const conv = getConversation(state.currentUser.id, group.id);
         const last = conv[conv.length - 1];
@@ -1555,7 +1544,6 @@ const UI = {
         el.addEventListener('click', () => App.openChat(group.id));
         return el;
     },
-
     buildContact(peer) {
         const conv = getConversation(state.currentUser.id, peer.id);
         const last = conv[conv.length - 1];
@@ -1566,10 +1554,7 @@ const UI = {
         const isRemote = !!peer._remote || !!peer._p2p;
 
         let hasP2P = false;
-        if (peer.friendCode) {
-            const entry = state.p2pPeers.get(peer.friendCode);
-            hasP2P = entry && entry.connected;
-        }
+        if (peer.friendCode) { const entry = state.p2pPeers.get(peer.friendCode); hasP2P = entry && entry.connected; }
 
         let badgeClass = statusInfo.className;
         let badgeLabel = '';
@@ -1584,7 +1569,6 @@ const UI = {
             else if (st === 'delivered') lastStatusHtml = '<span style="color:#10b981;font-size:.7rem;margin-left:.3rem;">✓</span>';
             else if (last._pending) lastStatusHtml = '<span style="color:#f59e0b;font-size:.7rem;margin-left:.3rem;">⏳</span>';
         }
-
         const avatarHtml = peer.avatar
             ? `<img src="${peer.avatar}" alt="avatar">`
             : Util.initials(peer.name);
@@ -1606,18 +1590,10 @@ const UI = {
             </div>
             <button class="pin-btn ${pinned ? 'active' : ''}" title="${pinned ? 'Открепить' : 'Закрепить'}">${pinned ? '📌' : '📍'}</button>
         `;
-        el.addEventListener('click', (e) => {
-            if (e.target.closest('.pin-btn')) return;
-            App.openChat(peer.id);
-        });
-        el.querySelector('.pin-btn').addEventListener('click', (e) => {
-            e.stopPropagation();
-            App.togglePin(peer.id);
-        });
+        el.addEventListener('click', (e) => { if (e.target.closest('.pin-btn')) return; App.openChat(peer.id); });
+        el.querySelector('.pin-btn').addEventListener('click', (e) => { e.stopPropagation(); App.togglePin(peer.id); });
         return el;
     },
-
-    /* === СООБЩЕНИЯ === */
     renderMessages() {
         const box = document.getElementById('messages');
         if (!box) return;
@@ -1628,7 +1604,6 @@ const UI = {
         const conv = isGroup
             ? state.db.messages.filter(m => m._groupId === state.activePeerId).sort((x, y) => x.ts - y.ts)
             : getConversation(state.currentUser.id, state.activePeerId);
-
         const peer = state.db.users.find(u => u.id === state.activePeerId) || state.db.p2pPeers?.[state.activePeerId];
         const isOffline = !isGroup && peer && peer._remote && Presence.get(peer) === 'offline';
 
@@ -1636,17 +1611,13 @@ const UI = {
             box.innerHTML = '<div style="text-align:center;color:var(--text-muted);margin:auto;font-size:.9rem;font-weight:500;">Начните диалог первым 👋</div>';
             return;
         }
-
         if (isOffline) {
             const offlineHint = document.createElement('div');
             offlineHint.className = 'msg offline-indicator';
             offlineHint.textContent = '📴 Пользователь не в сети. Сообщения доставим, когда он зайдёт.';
             box.appendChild(offlineHint);
         }
-
-        // Виртуальный рендеринг: только последние 100 сообщений
         const visible = conv.slice(-100);
-
         visible.forEach(m => {
             const mine = m.from === state.currentUser.id;
             const row = document.createElement('div');
@@ -1654,7 +1625,6 @@ const UI = {
             const el = document.createElement('div');
             el.className = 'msg ' + (mine ? 'outgoing' : (m.from === CONFIG.AI_ID ? 'ai' : 'incoming'));
             if (m._e2e) el.classList.add('e2e-encrypted');
-
             let html = '';
             if (isGroup && !mine) {
                 const sender = state.db.users.find(u => u.id === m.from);
@@ -1682,7 +1652,6 @@ const UI = {
                     </a>`;
                 }
             }
-
             let statusHtml = '';
             if (mine && m.from !== CONFIG.AI_ID) {
                 const st = m._status || (m._delivered ? 'delivered' : (m._pending ? 'pending' : 'sent'));
@@ -1691,14 +1660,12 @@ const UI = {
                 else if (st === 'pending') statusHtml = '<span class="msg-status pending" title="В очереди">⏳</span>';
                 else statusHtml = '<span class="msg-status pending" title="Отправлено">•</span>';
             }
-
             el.innerHTML = `${html}<div class="msg-time">${Util.formatTime(m.ts)}${statusHtml}</div>`;
             row.appendChild(el);
             box.appendChild(row);
         });
         box.scrollTop = box.scrollHeight;
     },
-
     updateChatStatus() {
         if (!state.activePeerId) return;
         const sub = document.getElementById('chatSub');
@@ -1716,11 +1683,9 @@ const UI = {
         }
         const peer = state.db.users.find(u => u.id === state.activePeerId) || state.db.p2pPeers?.[state.activePeerId];
         if (!peer) return;
-
         const status = Presence.get(peer);
         const statusInfo = CONFIG.STATUS[status] || CONFIG.STATUS.offline;
         const isRemote = !!peer._remote || !!peer._p2p;
-
         if (isRemote && peer.friendCode) {
             const entry = state.p2pPeers.get(peer.friendCode);
             if (entry && entry.connected) {
@@ -1735,7 +1700,6 @@ const UI = {
         sub.textContent = `${statusInfo.label} · 🆔 ${peer.friendCode || '—'}`;
         sub.className = 'chat-header__sub ' + (statusInfo.className || 'online');
     },
-
     showTyping() {
         const el = document.getElementById('typingIndicator');
         if (!el) return;
@@ -1743,30 +1707,19 @@ const UI = {
         clearTimeout(state.typingTimer);
         state.typingTimer = setTimeout(() => { el.innerHTML = ''; }, 2000);
     },
-
-    /* === МОДАЛКИ === */
     openModal(id) { document.getElementById(id).classList.add('show'); },
     closeModal(id) { document.getElementById(id).classList.remove('show'); },
-
     openProfileModal() {
         if (!state.currentUser) return;
         state.pendingColor = state.currentUser.color;
         state.pendingAvatar = state.currentUser.avatar || null;
         state.pendingName = state.currentUser.name;
-
         const pAv = document.getElementById('profileAvatar');
-        if (state.pendingAvatar) {
-            pAv.innerHTML = `<img src="${state.pendingAvatar}" alt="avatar">`;
-            pAv.style.background = 'transparent';
-        } else {
-            pAv.textContent = Util.initials(state.pendingName);
-            pAv.style.background = state.pendingColor;
-        }
-
+        if (state.pendingAvatar) { pAv.innerHTML = `<img src="${state.pendingAvatar}" alt="avatar">`; pAv.style.background = 'transparent'; }
+        else { pAv.textContent = Util.initials(state.pendingName); pAv.style.background = state.pendingColor; }
         document.getElementById('profileNameInput').value = state.pendingName;
         document.getElementById('profileBio').value = state.currentUser.bio || '';
         document.getElementById('profileFriendCode').textContent = state.currentUser.friendCode || '—';
-
         const wrap = document.getElementById('colorPicker');
         wrap.innerHTML = '';
         CONFIG.COLORS.forEach(c => {
@@ -1781,17 +1734,14 @@ const UI = {
             });
             wrap.appendChild(sw);
         });
-
         this.openModal('profileModal');
     },
-
     openStatusModal() {
         this.openModal('statusModal');
         document.querySelectorAll('.status-option').forEach(o => {
             o.classList.toggle('selected', o.dataset.status === (state.currentUser.status || 'online'));
         });
     },
-
     openGroupModal() {
         this.openModal('groupModal');
         document.getElementById('groupName').value = '';
@@ -1808,19 +1758,13 @@ const UI = {
                 chip.style.cursor = 'pointer';
                 chip.innerHTML = `<span class="mini-avatar" style="background:${u.color}">${Util.initials(u.name)}</span>${Util.escapeHtml(u.name)}`;
                 chip.addEventListener('click', () => {
-                    if (state.pendingGroupMembers.has(u.friendCode)) {
-                        state.pendingGroupMembers.delete(u.friendCode);
-                        chip.style.background = '';
-                    } else {
-                        state.pendingGroupMembers.add(u.friendCode);
-                        chip.style.background = 'var(--primary-soft)';
-                    }
+                    if (state.pendingGroupMembers.has(u.friendCode)) { state.pendingGroupMembers.delete(u.friendCode); chip.style.background = ''; }
+                    else { state.pendingGroupMembers.add(u.friendCode); chip.style.background = 'var(--primary-soft)'; }
                 });
                 list.appendChild(chip);
             });
         }
     },
-
     openAddUserModal() {
         this.openModal('addUserModal');
         document.getElementById('addUserCode').value = '';
@@ -1830,35 +1774,25 @@ const UI = {
         document.getElementById('p2pConnectStatus').classList.remove('show', 'success', 'error');
         document.getElementById('codeCounter').textContent = '0/10';
         state.foundUser = null;
-
-        if (state.mqttConnected) MQTT.setStatus('connected', 'Подключено · поиск мгновенный');
-        else if (state.mqttClient) MQTT.setStatus('connecting', 'Подключение...');
-        else MQTT.connect();
-
         setTimeout(() => document.getElementById('addUserCode').focus(), 100);
     }
 };
 
 /* =====================================================================
-   ХЕЛПЕРЫ (глобальные)
+   ХЕЛПЕРЫ
    ===================================================================== */
 function getConversation(a, b) {
-    return state.db.messages
-        .filter(m => (m.from === a && m.to === b) || (m.from === b && m.to === a))
-        .sort((x, y) => x.ts - y.ts);
+    return state.db.messages.filter(m => (m.from === a && m.to === b) || (m.from === b && m.to === a)).sort((x, y) => x.ts - y.ts);
 }
-
 function isPinned(userId, peerId) {
     const pins = (state.db.pins && state.db.pins[userId]) || [];
     return pins.includes(peerId);
 }
-
 function isReadByMe(msg) {
     if (msg.to !== state.currentUser.id) return true;
     if (msg.from === state.activePeerId) return true;
     return !!msg._readBy?.includes(state.currentUser.id);
 }
-
 function markRead(userId, peerId) {
     if (peerId === CONFIG.AI_ID) return;
     let changed = false;
@@ -1872,146 +1806,61 @@ function markRead(userId, peerId) {
 }
 
 /* =====================================================================
-   AI-ПОМОЩНИК
+   AI (сокращённо)
    ===================================================================== */
 const AI = {
     greeting() {
         const hour = new Date().getHours();
         const greet = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
         const name = state.currentUser?.name || 'друг';
-        return `${greet}, ${name}! 👋 Я — zero AI.
-
-Добро пожаловать в **zero v15** — мессенджер с настройкой аккаунта, E2E-шифрованием и надёжной доставкой.
-
-━━━━━━━━━━━━━━━━━━━━
-
-⚙️ **1. Настройка профиля**
-Клик по имени в шапке → настройки:
-• Смена имени
-• Загрузка аватара (до 200 КБ)
-• 12 цветов + кастомный
-• Био
-• Синхронизация в реальном времени
-
-🔐 **2. E2E-шифрование**
-AES-GCM 256-bit. Ключ из кодов дружбы.
-
-💬 **3. Надёжная доставка**
-• E2E-комната + очередь (retained)
-• Ack: ✓ → ✓✓
-• Ретрай при отсутствии ack
-
-👥 **4. Группы**
-Кнопка 👥 → участники → создать
-
-🟢 **5. Статусы**
-В сети / Отошёл / Не беспокоить
-
-━━━━━━━━━━━━━━━━━━━━
-
-💡 Спросите: «инструкция», «профиль», «шифрование», «мой код», «статистика».`;
+        return `${greet}, ${name}! 👋 Я — zero AI.\n\nДобро пожаловать в **zero v17** — мессенджер с E2E и P2P через MQTT.\n\n🔐 E2E-шифрование AES-GCM 256-bit\n💬 Надёжная доставка (retained-очередь + ack)\n🔗 P2P через WebRTC (сигналинг через MQTT)\n🆔 Код дружбы для поиска\n👥 Группы\n🟢 Статусы\n\nСпросите: «инструкция», «мой код», «статистика».`;
     },
-
     shortGuide() {
-        return `📖 **Инструкция zero v15**
-
-━━━━━━━━━━━━━━━━━━━━
-
-**Настройка профиля**
-• Клик по имени в шапке
-• Имя, аватар, цвет, био
-• Синхронизация в реальном времени
-
-**Поиск друга**
-• Кнопка ➕ → код дружбы → найти
-
-**E2E**
-• Все сообщения зашифрованы AES-GCM
-
-**Доставка**
-• Онлайн → мгновенно
-• Офлайн → очередь (retained)
-• Ack: ✓ доставлено, ✓✓ прочитано
-
-**Группы**
-• Кнопка 👥 → участники
-
-**Статусы**
-• Клик по статусу → выбрать
-
-━━━━━━━━━━━━━━━━━━━━`;
+        return `📖 **Инструкция zero v17**\n\n• ➕ — найти по коду дружбы\n• 🔐 — E2E AES-GCM 256\n• 📬 — доставка даже офлайн (retained-очередь)\n• 🔗 — P2P через WebRTC\n• 👥 — группы\n• 🟢 — статусы\n\nНажмите ➕ и введите код друга.`;
     },
-
-    chips() { return ['📖 Инструкция', '⚙️ Профиль', '🔐 Шифрование', '🆔 Мой код', '📊 Статистика', '👥 Группы']; },
-
-    async respond(userText) {
-        const text = userText.toLowerCase().trim();
-        if (text.includes('инструкц') || text.includes('📖') || text.includes('справк') || text.includes('помощ') || text.includes('help') || text === '?') return this.shortGuide();
-        if (text.includes('профил') || text.includes('⚙️') || text.includes('аватар') || text.includes('настройк')) {
-            return `⚙️ **Настройка профиля**\n\n━━━━━━━━━━━━━━━━━━━━\n\n**Где:** клик по имени в шапке\n\n**Что можно изменить:**\n• 👤 Имя (уникальное, до 24 символов)\n• 📷 Аватар (до 200 КБ)\n• 🎨 Цвет (12 предустановленных)\n• 📝 Био (до 200 символов)\n\n**Синхронизация:**\n• Изменения публикуются в MQTT\n• Все контакты видят в реальном времени`;
-        }
-        if (text.includes('шифров') || text.includes('🔐') || text.includes('e2e')) {
-            return `🔐 **E2E-шифрование**\n\n**Как работает:**\n1. Ключ = PBKDF2(sorted codes) → AES-GCM 256\n2. Брокер видит только шифротекст\n3. Группы: общий ключ из всех кодов + groupId`;
-        }
-        if (text.includes('мой код') || text.includes('🆔')) return `🆔 **Ваш код дружбы**\n\n## ${state.currentUser.friendCode}\n\nПрофиль → 📋 Копировать`;
-        if (text.includes('групп') || text.includes('👥')) return `👥 **Группы**\n\nКнопка 👥 → название → участники → создать.\n\nОбщий ключ E2E. До 10 участников.`;
-        if (text.includes('статистик') || text.includes('📊')) return this.stats();
-        if (/^(привет|здравств|хай|hi|hello|добр)/.test(text)) return this.greeting();
-        if (/^(спасибо|благодар|thanks|thx)/.test(text)) return 'Всегда пожалуйста! 😊';
-        return `🤔 Спросите: «инструкция», «профиль», «шифрование», «мой код», «статистика».`;
+    chips() { return ['📖 Инструкция', '🆔 Мой код', '🔐 Шифрование', '📊 Статистика']; },
+    async respond(text) {
+        const t = text.toLowerCase().trim();
+        if (t.includes('инструкц') || t.includes('📖') || t === '?') return this.shortGuide();
+        if (t.includes('мой код') || t.includes('🆔')) return `🆔 **Ваш код:** ${state.currentUser.friendCode}\n\nПоделитесь — по нему вас найдут.`;
+        if (t.includes('шифров') || t.includes('🔐')) return `🔐 **E2E:** AES-GCM 256-bit. Ключ из кодов дружбы. Брокер видит только шифротекст.`;
+        if (t.includes('статистик') || t.includes('📊')) return this.stats();
+        if (/^(привет|хай|hi)/.test(t)) return this.greeting();
+        return `Спросите: «инструкция», «мой код», «статистика».`;
     },
-
     stats() {
         const me = state.currentUser.id;
         const peers = state.db.users.filter(u => u.id !== me);
         const p2pActive = [...state.p2pPeers.values()].filter(e => e.connected).length;
         const totalMsgs = state.db.messages.filter(m => m.from === me || m.to === me).length;
-        const sent = state.db.messages.filter(m => m.from === me).length;
-        const received = state.db.messages.filter(m => m.to === me).length;
-        const unread = state.db.messages.filter(m => m.to === me && !m._readBy?.includes(me)).length;
-        const pinned = (state.db.pins[me] || []).length;
-        const withMedia = state.db.messages.filter(m => (m.from === me || m.to === me) && m.attachment).length;
         const onlineCount = peers.filter(u => Presence.get(u) !== 'offline').length;
-        const netState = state.mqttConnected ? '🟢 подключено' : '🔴 офлайн';
-        const e2eCount = state.db.messages.filter(m => m._e2e).length;
-        const groupCount = (state.db.groups || []).length;
-        const dirSize = Directory.size();
-        const outboxSize = Outbox.all().length;
-        const deliveredCount = state.db.messages.filter(m => m.from === me && m._status === 'delivered').length;
-        const readCount = state.db.messages.filter(m => m.from === me && m._status === 'read').length;
-
-        return `📊 **Статистика zero v15**\n\n━━━━━━━━━━━━━━━━━━━━\n\n🆔 Код: **${state.currentUser.friendCode}**\n🌐 Сеть: ${netState}\n📚 В каталоге: **${dirSize}**\n📤 В очереди: **${outboxSize}**\n🔐 E2E-сообщений: **${e2eCount}**\n👥 Групп: **${groupCount}**\n🔗 P2P: **${p2pActive}**\n👥 Контактов: **${peers.length}**\n🟢 Онлайн: **${onlineCount}**\n💬 Всего: **${totalMsgs}**\n📤 Отправлено: **${sent}**\n📥 Получено: **${received}**\n✅ Доставлено: **${deliveredCount}**\n👁 Прочитано: **${readCount}**\n📎 С вложениями: **${withMedia}**\n🔴 Непрочитано: **${unread}**\n📌 Закреплено: **${pinned}**\n\n━━━━━━━━━━━━━━━━━━━━`;
+        const netState = state.mqttConnected ? '🟢 MQTT' : '🔴 офлайн';
+        return `📊 **Статистика**\n\n🆔 ${state.currentUser.friendCode}\n🌐 Сеть: ${netState}\n📚 В каталоге: ${Directory.size()}\n🔗 P2P: ${p2pActive}\n👥 Контактов: ${peers.length}\n🟢 Онлайн: ${onlineCount}\n💬 Сообщений: ${totalMsgs}`;
     }
 };
 
 /* =====================================================================
-   APP (главный контроллер)
+   APP
    ===================================================================== */
 const App = {
-    /* === AUTH === */
     async doAuth() {
         const name = document.getElementById('authName').value.trim();
         const password = document.getElementById('authPassword').value;
         const btn = document.getElementById('authSubmit');
-
         document.getElementById('authError').classList.remove('is-visible');
         if (!name || !password) { UI.showAuthError('Заполните имя и пароль'); return; }
-
         btn.disabled = true;
         btn.textContent = 'Подождите...';
-
         try {
             state.db = Store.load();
             if (state.authMode === 'register') {
                 if (name.length < 2) throw new Error('Имя слишком короткое');
                 if (password.length < 4) throw new Error('Пароль минимум 4 символа');
                 if (state.db.users.some(u => u.name.toLowerCase() === name.toLowerCase() && !u._remote)) throw new Error('Такое имя уже занято');
-
                 const { salt, hash } = await Crypto.hashPassword(password);
                 let friendCode;
                 do { friendCode = Util.generateFriendCode(); }
                 while (state.db.users.some(u => u.friendCode === friendCode));
-
                 const user = {
                     id: Util.uid(), name: name.slice(0, 24),
                     color: CONFIG.COLORS[state.db.users.length % CONFIG.COLORS.length],
@@ -2041,14 +1890,12 @@ const App = {
                 this.broadcast('user-joined', { userId: user.id });
             }
             await this.enterApp();
-        } catch (err) {
-            UI.showAuthError(err.message);
-        } finally {
+        } catch (err) { UI.showAuthError(err.message); }
+        finally {
             btn.disabled = false;
             btn.textContent = state.authMode === 'login' ? 'Войти' : 'Создать аккаунт';
         }
     },
-
     async enterApp() {
         const doEnter = () => {
             document.getElementById('authScreen').style.display = 'none';
@@ -2076,24 +1923,16 @@ const App = {
                 if (!state.activePeerId) this.openChat(CONFIG.AI_ID, true);
                 await Util.delay(500);
                 await this.AIRespond(AI.greeting(), true);
-                setTimeout(() => Toast.show('💡 Совет: нажмите ➕ и введите код друга', 'ai'), 1200);
             }, 900);
         }
 
         if (state.activePeerId && (state.db.users.some(u => u.id === state.activePeerId) || state.activePeerId === CONFIG.AI_ID)) {
             this.openChat(state.activePeerId, false);
         }
-
-        state.db.users.forEach(u => {
-            if (u.friendCode) E2E.subscribeRoom(u.friendCode);
-        });
     },
-
-    /* === CHAT === */
     openChat(peerId, animate = true) {
         state.activePeerId = peerId;
         localStorage.setItem(CONFIG.PEER_KEY, peerId);
-
         const isAI = peerId === CONFIG.AI_ID;
         const isGroup = !!(state.db.groups || []).find(g => g.id === peerId);
         let peer;
@@ -2103,14 +1942,11 @@ const App = {
         if (!peer) return;
 
         markRead(state.currentUser.id, peerId);
-
         if (peer._pendingRequest) {
             state.db = Store.load();
             const u = state.db.users.find(x => x.id === peerId);
             if (u) { u._pendingRequest = false; Store.save(state.db); }
         }
-
-        // Read receipts
         state.db = Store.load();
         let readChanged = false;
         const toSendReadAcks = [];
@@ -2124,7 +1960,6 @@ const App = {
             }
         });
         if (readChanged) Store.save(state.db);
-
         if (toSendReadAcks.length > 0 && !isGroup && peer.friendCode) {
             toSendReadAcks.forEach(msgId => MQTT.publishReadAck(msgId, peer.friendCode));
         }
@@ -2133,10 +1968,8 @@ const App = {
             document.getElementById('emptyChat').style.display = 'none';
             document.getElementById('activeChat').hidden = false;
             document.getElementById('appScreen').classList.remove('show-list');
-
             const av = document.getElementById('chatAvatar');
             const isRemote = !!peer._remote || !!peer._p2p;
-
             if (isAI) {
                 av.innerHTML = `🤖<span class="presence-badge"></span>`;
                 av.className = 'avatar ai-avatar';
@@ -2158,7 +1991,6 @@ const App = {
                 av.className = 'avatar' + (isRemote ? ' p2p-avatar' : '');
                 av.style.background = peer.color;
             }
-
             document.getElementById('chatName').innerHTML = isAI
                 ? `zero AI <span class="ai-badge">AI</span>`
                 : isGroup
@@ -2166,11 +1998,9 @@ const App = {
                     : isRemote
                         ? `${Util.escapeHtml(peer.name)} <span class="p2p-badge">P2P</span><span class="e2e-badge">E2E</span>`
                         : `${Util.escapeHtml(peer.name)} <span class="e2e-badge">E2E</span>`;
-
             UI.updateChatStatus();
             this.updateChatPinButton();
             UI.renderMessages();
-
             const chipsWrap = document.getElementById('aiChips');
             if (isAI) {
                 chipsWrap.hidden = false;
@@ -2185,23 +2015,14 @@ const App = {
                     });
                     chipsWrap.appendChild(btn);
                 });
-            } else {
-                chipsWrap.hidden = true;
-            }
-
+            } else chipsWrap.hidden = true;
             UI.renderContacts(document.getElementById('searchContacts').value);
             document.getElementById('messageInput').focus();
         };
-
         if (animate && document.startViewTransition) document.startViewTransition(doOpen);
         else doOpen();
     },
-
-    startChatWith(peer) {
-        this.openChat(peer.id);
-        Toast.show(`💬 Чат с ${peer.name} открыт`);
-    },
-
+    startChatWith(peer) { this.openChat(peer.id); Toast.show(`💬 Чат с ${peer.name} открыт`); },
     togglePin(peerId) {
         if (!state.currentUser) return;
         state.db = Store.load();
@@ -2217,7 +2038,6 @@ const App = {
         if (state.activePeerId === peerId) this.updateChatPinButton();
         Toast.show(wasPinned ? 'Чат откреплён' : '📌 Чат закреплён');
     },
-
     updateChatPinButton() {
         const btn = document.getElementById('chatPinBtn');
         if (!btn || !state.activePeerId) return;
@@ -2225,18 +2045,12 @@ const App = {
         btn.classList.toggle('active', pinned);
         btn.title = pinned ? 'Открепить чат' : 'Закрепить чат';
     },
-
-    /* === ОТПРАВКА === */
     async sendCurrent() {
         const input = document.getElementById('messageInput');
         const text = input.value.trim();
         if (!text && !state.pendingAttachment) return;
         if (!state.activePeerId) return;
-
-        if (!RateLimit.check(state.activePeerId)) {
-            Toast.show('⚠️ Слишком много сообщений. Подождите минуту', 'offline');
-            return;
-        }
+        if (!RateLimit.check(state.activePeerId)) { Toast.show('⚠️ Слишком много сообщений', 'offline'); return; }
 
         state.db = Store.load();
         const isGroup = !!(state.db.groups || []).find(g => g.id === state.activePeerId);
@@ -2250,15 +2064,12 @@ const App = {
             _readBy: [state.currentUser.id],
             _status: isPeerOnline ? 'sent' : 'pending'
         };
-        if (state.pendingAttachment) {
-            msg.attachment = { ...state.pendingAttachment };
-        }
+        if (state.pendingAttachment) msg.attachment = { ...state.pendingAttachment };
         if (isGroup) { msg._groupId = state.activePeerId; msg._e2e = true; }
         else if (peer && peer.friendCode) { msg._e2e = true; }
 
         state.db.messages.push(msg);
         Store.save(state.db);
-
         this.broadcast('message', { message: msg });
 
         if (isGroup && group) {
@@ -2281,7 +2092,6 @@ const App = {
 
         if (state.activePeerId === CONFIG.AI_ID) this.AIRespond(text || '[вложение]', false);
     },
-
     async AIRespond(userText, isGreeting = false) {
         const ind = document.getElementById('typingIndicator');
         if (state.activePeerId === CONFIG.AI_ID) {
@@ -2290,7 +2100,6 @@ const App = {
         const thinkTime = isGreeting ? 600 : 700 + Math.random() * 900;
         await Util.delay(thinkTime);
         const answer = isGreeting ? userText : await AI.respond(userText);
-
         state.db = Store.load();
         const aiMsg = {
             id: Util.uid(), from: CONFIG.AI_ID, to: state.currentUser.id,
@@ -2303,8 +2112,6 @@ const App = {
         if (state.activePeerId === CONFIG.AI_ID) UI.renderMessages();
         UI.renderContacts(document.getElementById('searchContacts').value);
     },
-
-    /* === ВЛОЖЕНИЯ === */
     async handleFileSelect(file) {
         if (!file) return;
         if (file.size > CONFIG.MAX_FILE_SIZE) { Toast.show('Файл больше 2 МБ'); return; }
@@ -2329,14 +2136,11 @@ const App = {
             prev.hidden = false;
         } catch (e) { Toast.show('Не удалось прочитать файл'); }
     },
-
     clearAttachment() {
         state.pendingAttachment = null;
         document.getElementById('attachPreview').hidden = true;
         document.getElementById('fileInput').value = '';
     },
-
-    /* === ВНЕШНИЕ ОБНОВЛЕНИЯ === */
     refreshAfterExternalChange() {
         if (!state.currentUser) return;
         const freshUser = state.db.users.find(u => u.id === state.currentUser.id);
@@ -2350,20 +2154,15 @@ const App = {
             this.updateChatPinButton();
         }
     },
-
-    /* === BROADCAST === */
     broadcast(type, payload = {}) {
         if (state.channel) state.channel.postMessage({ type, ...payload, _from: state.session?.userId });
     },
-
-    /* === ПОИСК ПО КОДУ === */
     async searchByCode() {
         const input = document.getElementById('addUserCode');
         const code = Util.normalizeCode(input.value);
         const errorEl = document.getElementById('addUserError');
         const searchInd = document.getElementById('searchingIndicator');
         const p2pStatus = document.getElementById('p2pConnectStatus');
-
         errorEl.classList.remove('is-visible');
         document.getElementById('foundUserCard').classList.remove('show');
         p2pStatus.classList.remove('show', 'success', 'error');
@@ -2379,16 +2178,12 @@ const App = {
             errorEl.classList.add('is-visible');
             return;
         }
-
         searchInd.classList.add('show');
-
         try {
             const found = await this.searchUserByCode(code);
             searchInd.classList.remove('show');
             state.foundUser = found;
-
             const offline = found.offline !== undefined ? found.offline : (Presence.get(found) === 'offline');
-
             const avatarEl = document.getElementById('foundUserAvatar');
             if (found.avatar) {
                 avatarEl.innerHTML = `<img src="${found.avatar}" alt="avatar" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
@@ -2397,7 +2192,6 @@ const App = {
                 avatarEl.textContent = Util.initials(found.name);
                 avatarEl.style.background = found.color || '#2563eb';
             }
-
             document.getElementById('foundUserName').textContent = found.name + (offline ? ' (не в сети)' : '');
             document.getElementById('foundUserCode').textContent = '🆔 ' + found.friendCode + (found.bio ? ' · ' + found.bio : '');
             document.getElementById('foundUserCard').classList.add('show');
@@ -2417,9 +2211,7 @@ const App = {
                 Store.save(state.db);
                 state.foundUser = localUser;
                 UI.renderContacts();
-            } else {
-                state.foundUser = localUser;
-            }
+            } else state.foundUser = localUser;
 
             Directory.put(found.friendCode, {
                 id: found.id || localUser.id, code: found.friendCode,
@@ -2427,9 +2219,8 @@ const App = {
                 bio: found.bio || '', avatar: found.avatar || null
             });
 
-            Friends.sendRequest(code, found);
+            MQTT.publishFriendRequest(code, found);
             await E2E.subscribeRoom(code);
-
             if (!offline) P2P.initiate(code, found);
             else P2P.updateStatus('error', '📴 Пользователь офлайн — P2P при его входе');
 
@@ -2440,7 +2231,6 @@ const App = {
             errorEl.classList.add('is-visible');
         }
     },
-
     async searchUserByCode(code) {
         state.db = Store.load();
         const local = state.db.users.find(u => u.friendCode === code && u.id !== state.currentUser?.id);
@@ -2458,49 +2248,31 @@ const App = {
             }, 3000);
             state.pendingLookups.set(code, { resolve, reject, timer });
             state.mqttClient.subscribe(`${CONFIG.MQTT_PREFIX}/directory/${code}`, { qos: 1 }, (err) => {
-                if (err) {
-                    clearTimeout(timer);
-                    state.pendingLookups.delete(code);
-                    reject(new Error('Ошибка подписки'));
-                }
+                if (err) { clearTimeout(timer); state.pendingLookups.delete(code); reject(new Error('Ошибка подписки')); }
             });
         });
     },
-
     async liveLookup(code) {
         return new Promise((resolve, reject) => {
             if (!state.mqttConnected || !state.mqttClient) return reject(new Error('Нет соединения'));
             const timer = setTimeout(() => {
                 state.pendingLookups.delete(code);
-                reject(new Error('Пользователь не найден'));
+                reject(new Error('Пользователь не найден. Проверьте код или попросите друга зайти в zero'));
             }, 5000);
             state.pendingLookups.set(code, { resolve, reject, timer });
-            state.mqttClient.publish(
-                `${CONFIG.MQTT_PREFIX}/lookup/${code}`,
-                JSON.stringify({
-                    searcherCode: state.currentUser.friendCode,
-                    searcherName: state.currentUser.name,
-                    ts: Util.now()
-                }),
-                { qos: 1 }
-            );
+            MQTT.publishLookup(code);
         });
     },
-
-    /* === ПРОФИЛЬ === */
     async saveProfile() {
         const newName = document.getElementById('profileNameInput').value.trim();
         const bio = document.getElementById('profileBio').value.slice(0, 200);
-
         if (!newName || newName.length < 2) { Toast.show('Имя слишком короткое (мин. 2)'); return; }
         if (newName.length > 24) { Toast.show('Имя слишком длинное (макс. 24)'); return; }
-
         state.db = Store.load();
         if (state.db.users.some(u => u.id !== state.currentUser.id && !u._remote && u.name.toLowerCase() === newName.toLowerCase())) {
             Toast.show('Такое имя уже занято');
             return;
         }
-
         const me = state.db.users.find(u => u.id === state.currentUser.id);
         if (me) {
             me.name = newName;
@@ -2509,26 +2281,20 @@ const App = {
             me.avatar = state.pendingAvatar;
             Store.save(state.db);
             state.currentUser = me;
-
             UI.renderMe();
             UI.renderContacts(document.getElementById('searchContacts').value);
             this.broadcast('db-update');
-
             MQTT.publishDirectoryCard();
             MQTT.publishProfileUpdate();
             MQTT.publishOnlinePresence();
-
             Toast.show('✅ Профиль обновлён', 'friend');
         }
         UI.closeModal('profileModal');
     },
-
-    /* === ГРУППЫ === */
     async createGroup() {
         const name = document.getElementById('groupName').value.trim();
         if (!name) { Toast.show('Введите название группы'); return; }
         if (state.pendingGroupMembers.size === 0) { Toast.show('Выберите хотя бы одного участника'); return; }
-
         const groupId = 'group_' + Util.uid();
         const memberCodes = [...state.pendingGroupMembers];
         const group = {
@@ -2539,7 +2305,6 @@ const App = {
         state.db.groups = state.db.groups || [];
         state.db.groups.push(group);
         Store.save(state.db);
-
         await E2E.subscribeGroup(group);
         UI.closeModal('groupModal');
         UI.renderContacts();
@@ -2555,12 +2320,10 @@ function init() {
     state.db = Store.load();
     state.session = Store.getSession();
 
-    /* === ВОССТАНОВЛЕНИЕ ТЕМЫ === */
     const savedTheme = localStorage.getItem(CONFIG.THEME_KEY) || 'light';
     document.documentElement.setAttribute('data-theme', savedTheme);
     document.getElementById('themeToggle').textContent = savedTheme === 'dark' ? '☀️' : '🌙';
 
-    /* === BROADCAST CHANNEL === */
     try { state.channel = new BroadcastChannel(CONFIG.CHANNEL); } catch {}
     if (state.channel) {
         state.channel.addEventListener('message', e => {
@@ -2576,7 +2339,6 @@ function init() {
             if (d.type === 'typing' && d.from === state.activePeerId) UI.showTyping();
         });
     }
-
     window.addEventListener('storage', e => {
         if (e.key === CONFIG.DB_KEY) {
             state.db = Store.load();
@@ -2584,7 +2346,6 @@ function init() {
         }
     });
 
-    /* === ПРИВЯЗКА СОБЫТИЙ === */
     document.getElementById('themeToggle').addEventListener('click', () => {
         const current = document.documentElement.getAttribute('data-theme');
         const next = current === 'dark' ? 'light' : 'dark';
@@ -2601,17 +2362,11 @@ function init() {
     document.getElementById('tabRegister').addEventListener('click', () => UI.switchAuth('register'));
     document.getElementById('authSubmit').addEventListener('click', () => App.doAuth());
     ['authName', 'authPassword'].forEach(id => {
-        document.getElementById(id).addEventListener('keydown', e => {
-            if (e.key === 'Enter') App.doAuth();
-        });
+        document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') App.doAuth(); });
     });
 
     document.getElementById('openProfile').addEventListener('click', () => UI.openProfileModal());
-    document.getElementById('openStatus').addEventListener('click', (e) => {
-        e.stopPropagation();
-        UI.openStatusModal();
-    });
-
+    document.getElementById('openStatus').addEventListener('click', (e) => { e.stopPropagation(); UI.openStatusModal(); });
     document.getElementById('closeProfile').addEventListener('click', () => UI.closeModal('profileModal'));
     document.getElementById('cancelProfile').addEventListener('click', () => UI.closeModal('profileModal'));
     document.getElementById('saveProfile').addEventListener('click', () => App.saveProfile());
@@ -2626,7 +2381,6 @@ function init() {
         pAv.style.background = state.pendingColor;
         Toast.show('Аватар будет удалён при сохранении');
     });
-
     document.getElementById('avatarInput').addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (!file) return;
@@ -2686,7 +2440,6 @@ function init() {
     document.getElementById('btnAddUser').addEventListener('click', () => UI.openAddUserModal());
     document.getElementById('closeAddUser').addEventListener('click', () => UI.closeModal('addUserModal'));
     document.getElementById('cancelAddUser').addEventListener('click', () => UI.closeModal('addUserModal'));
-
     const codeInput = document.getElementById('addUserCode');
     codeInput.addEventListener('input', (e) => {
         e.target.value = Util.normalizeCode(e.target.value);
@@ -2703,9 +2456,7 @@ function init() {
         App.startChatWith(state.foundUser);
     });
 
-    document.getElementById('searchContacts').addEventListener('input', Util.debounce(e => {
-        UI.renderContacts(e.target.value);
-    }, 150));
+    document.getElementById('searchContacts').addEventListener('input', Util.debounce(e => UI.renderContacts(e.target.value), 150));
 
     document.getElementById('btnBack').addEventListener('click', () => {
         document.getElementById('appScreen').classList.add('show-list');
@@ -2717,10 +2468,7 @@ function init() {
     });
 
     document.getElementById('btnAttach').addEventListener('click', () => document.getElementById('fileInput').click());
-    document.getElementById('fileInput').addEventListener('change', e => {
-        const f = e.target.files[0];
-        if (f) App.handleFileSelect(f);
-    });
+    document.getElementById('fileInput').addEventListener('change', e => { const f = e.target.files[0]; if (f) App.handleFileSelect(f); });
     document.getElementById('attachRemove').addEventListener('click', () => App.clearAttachment());
 
     document.getElementById('chatPinBtn').addEventListener('click', () => {
@@ -2737,12 +2485,7 @@ function init() {
             P2P.sendTyping();
         }
     });
-    input.addEventListener('keydown', e => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            App.sendCurrent();
-        }
-    });
+    input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); App.sendCurrent(); } });
     document.getElementById('btnSend').addEventListener('click', () => App.sendCurrent());
 
     document.getElementById('btnLogout').addEventListener('click', () => {
@@ -2751,15 +2494,10 @@ function init() {
             try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/online/${state.currentUser.friendCode}`, '', { retain: true }); } catch {}
             try { state.mqttClient.publish(`${CONFIG.MQTT_PREFIX}/status/${state.currentUser.friendCode}`, '', { retain: true }); } catch {}
         }
-        for (const entry of state.p2pPeers.values()) {
-            try { entry.pc.close(); } catch {}
-        }
+        for (const entry of state.p2pPeers.values()) { try { entry.pc.close(); } catch {} }
         state.p2pPeers.clear();
         state.db = Store.load();
-        if (state.session?.token) {
-            delete state.db.sessions[state.session.token];
-            Store.save(state.db);
-        }
+        if (state.session?.token) { delete state.db.sessions[state.session.token]; Store.save(state.db); }
         Store.clearSession();
         localStorage.removeItem(CONFIG.PEER_KEY);
         App.broadcast('db-update');
@@ -2767,21 +2505,13 @@ function init() {
         location.reload();
     });
 
-    /* === ЗАКРЫТИЕ МОДАЛОК ПО ФОНУ === */
     document.querySelectorAll('.modal-overlay').forEach(overlay => {
-        overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) overlay.classList.remove('show');
-        });
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.classList.remove('show'); });
     });
-
-    /* === ESC ДЛЯ МОДАЛОК === */
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-            document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show'));
-        }
+        if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show'));
     });
 
-    /* === ОБНОВЛЕНИЕ КАЖДЫЕ 5 СЕКУНД === */
     setInterval(() => {
         if (state.currentUser) {
             UI.renderContacts(document.getElementById('searchContacts')?.value || '');
@@ -2789,29 +2519,19 @@ function init() {
         }
     }, 5000);
 
-    /* === АВТОВХОД === */
     if (state.session?.token) {
         const userId = state.db.sessions[state.session.token];
         if (userId) {
             const user = state.db.users.find(u => u.id === userId);
-            if (user) {
-                state.currentUser = user;
-                App.enterApp();
-            } else Store.clearSession();
+            if (user) { state.currentUser = user; App.enterApp(); }
+            else Store.clearSession();
         } else Store.clearSession();
     }
 
-    /* === DEBUG === */
-    window.zeroDebug = {
-        state, CONFIG, Store, Directory, Outbox, MQTT, P2P, E2E, Messages, Crypto, UI, App, AI
-    };
-    console.log('%czero v15', 'color:#2563eb;font-weight:900;font-size:1.5em');
+    window.zeroDebug = { state, CONFIG, Store, Directory, Outbox, MQTT, P2P, E2E, Messages, Crypto, UI, App, AI, Presence };
+    console.log('%czero v17 (MQTT-only, GitHub Pages ready)', 'color:#2563eb;font-weight:900;font-size:1.5em');
     console.log('Debug: window.zeroDebug');
 }
 
-/* === ЗАПУСК === */
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-} else {
-    init();
-}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
