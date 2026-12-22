@@ -9,30 +9,27 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
-    <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js" defer></script>
+    <script src="/socket.io/socket.io.js" defer></script>
+    <script src="script.js" defer></script>
 </head>
 <body>
 
 <button class="theme-toggle" id="themeToggle" title="Сменить тему" aria-label="Сменить тему">🌙</button>
 
-<!-- ============ ЭКРАН АВТОРИЗАЦИИ ============ -->
 <div id="authScreen" class="screen screen--auth">
     <div class="auth-card">
         <div class="auth-logo">
             <div class="auth-logo__mark">z</div>
             <div>
                 <h1 class="auth-logo__title">zero</h1>
-                <p class="auth-logo__subtitle">Мессенджер с ИИ и E2E</p>
+                <p class="auth-logo__subtitle">Мессенджер с E2E и P2P</p>
             </div>
         </div>
-
         <div class="tabs" role="tablist">
             <button id="tabLogin" class="tabs__btn tabs__btn--active" role="tab">Вход</button>
             <button id="tabRegister" class="tabs__btn" role="tab">Регистрация</button>
         </div>
-
         <div class="auth-error" id="authError" role="alert"></div>
-
         <div class="field">
             <label for="authName">Имя пользователя</label>
             <input type="text" id="authName" placeholder="например, anna" maxlength="24" autocomplete="username">
@@ -41,16 +38,12 @@
             <label for="authPassword">Пароль</label>
             <input type="password" id="authPassword" placeholder="минимум 4 символа" autocomplete="current-password">
         </div>
-
         <button class="btn btn--primary" id="authSubmit">Войти</button>
         <p class="auth-hint" id="authHint">Ещё нет аккаунта? Нажмите «Регистрация».</p>
     </div>
 </div>
 
-<!-- ============ ОСНОВНОЙ ИНТЕРФЕЙС ============ -->
 <div id="appScreen" class="screen screen--app">
-
-    <!-- SIDEBAR -->
     <aside class="sidebar" aria-label="Список контактов">
         <header class="sidebar__header">
             <div class="avatar avatar--lg" id="myAvatar" aria-hidden="true">?</div>
@@ -61,36 +54,31 @@
                     <span id="myStatus">в сети</span>
                 </div>
             </div>
-            <button class="icon-btn" id="btnAddUser" title="Найти по коду дружбы" aria-label="Найти по коду">➕</button>
-            <button class="icon-btn" id="btnNewGroup" title="Новая группа" aria-label="Новая группа">👥</button>
-            <button class="icon-btn" id="btnLogout" title="Выйти" aria-label="Выйти">⏻</button>
+            <button class="icon-btn" id="btnAddUser" title="Найти по коду дружбы">➕</button>
+            <button class="icon-btn" id="btnNewGroup" title="Новая группа">👥</button>
+            <button class="icon-btn" id="btnLogout" title="Выйти">⏻</button>
         </header>
-
         <div class="search-box">
             <div class="search-box__wrap">
                 <input type="text" id="searchContacts" placeholder="Поиск контактов..." aria-label="Поиск">
             </div>
         </div>
-
         <div id="contactsArea" class="contacts-area" role="list">
             <div id="aiSection"></div>
             <div id="requestsSection"></div>
             <div id="onlineSection"></div>
-            <div id="p2pSection"></div>
             <div id="groupsSection"></div>
             <div id="pinnedSection"></div>
             <div id="othersSection"></div>
         </div>
     </aside>
 
-    <!-- CHAT AREA -->
     <main class="chat-area" id="chatArea" aria-label="Чат">
         <div class="empty-chat" id="emptyChat">
             <div class="empty-chat__illustration">💬</div>
             <h3>Добро пожаловать в zero</h3>
             <p>Нажмите ➕ и введите код дружбы — чат появится <strong>даже если он офлайн</strong>. Сообщения <strong>E2E-зашифрованы</strong>.</p>
         </div>
-
         <div id="activeChat" class="active-chat" hidden>
             <header class="chat-header">
                 <button class="back-btn" id="btnBack" aria-label="Назад">←</button>
@@ -101,11 +89,9 @@
                 </div>
                 <button class="pin-btn pin-btn--header" id="chatPinBtn" title="Закрепить чат">📌</button>
             </header>
-
             <div class="messages" id="messages" role="log" aria-live="polite"></div>
             <div class="typing-indicator" id="typingIndicator" aria-live="polite"></div>
             <div class="ai-chips" id="aiChips" hidden></div>
-
             <div class="attach-preview" id="attachPreview" hidden>
                 <img id="attachPreviewImg" hidden alt="">
                 <div class="attach-preview__info">
@@ -114,7 +100,6 @@
                 </div>
                 <button class="attach-preview__remove" id="attachRemove" aria-label="Убрать">✕</button>
             </div>
-
             <footer class="composer">
                 <button class="btn-attach" id="btnAttach" title="Прикрепить файл" aria-label="Прикрепить">📎</button>
                 <input type="file" id="fileInput" hidden accept="image/*,video/*,audio/*,.pdf,.zip,.txt,.doc,.docx">
@@ -125,11 +110,10 @@
     </main>
 </div>
 
-<!-- ============ МОДАЛКА ПРОФИЛЯ ============ -->
+<!-- Модалки (такие же, как в v15) -->
 <div class="modal-overlay" id="profileModal" role="dialog" aria-modal="true">
     <div class="modal">
         <h2>Настройки профиля <button class="modal-close" id="closeProfile" aria-label="Закрыть">✕</button></h2>
-
         <div class="avatar-editor">
             <div class="avatar-preview" id="profileAvatar" style="background:#2563eb">?</div>
             <div class="avatar-actions">
@@ -139,12 +123,7 @@
                 <input type="file" id="avatarInput" hidden accept="image/*">
             </div>
         </div>
-
-        <div class="field">
-            <label for="profileNameInput">Имя</label>
-            <input type="text" id="profileNameInput" placeholder="Ваше имя" maxlength="24" autocomplete="off">
-        </div>
-
+        <div class="field"><label for="profileNameInput">Имя</label><input type="text" id="profileNameInput" placeholder="Ваше имя" maxlength="24"></div>
         <div class="friend-code-box">
             <div class="friend-code-box__label">🆔 Ваш код дружбы</div>
             <div class="friend-code-box__value" id="profileFriendCode">—</div>
@@ -152,19 +131,10 @@
                 <button id="btnCopyFriendCode">📋 Копировать</button>
                 <button id="btnShareFriendCode">📤 Поделиться</button>
             </div>
-            <div class="friend-code-box__hint">Поделитесь кодом — по нему вас найдут. E2E-шифрование.</div>
+            <div class="friend-code-box__hint">Поделитесь кодом — по нему вас найдут.</div>
         </div>
-
-        <div class="field">
-            <label for="profileBio">О себе</label>
-            <textarea id="profileBio" rows="3" maxlength="200" placeholder="Расскажите о себе..."></textarea>
-        </div>
-
-        <div class="field">
-            <label>Цвет аватара (если нет фото)</label>
-            <div class="color-picker" id="colorPicker"></div>
-        </div>
-
+        <div class="field"><label for="profileBio">О себе</label><textarea id="profileBio" rows="3" maxlength="200"></textarea></div>
+        <div class="field"><label>Цвет аватара</label><div class="color-picker" id="colorPicker"></div></div>
         <div class="modal-actions">
             <button class="btn btn--secondary" id="cancelProfile">Отмена</button>
             <button class="btn btn--primary" id="saveProfile">Сохранить</button>
@@ -172,10 +142,9 @@
     </div>
 </div>
 
-<!-- ============ МОДАЛКА СТАТУСА ============ -->
 <div class="modal-overlay" id="statusModal" role="dialog" aria-modal="true">
     <div class="modal">
-        <h2>Мой статус <button class="modal-close" id="closeStatus" aria-label="Закрыть">✕</button></h2>
+        <h2>Мой статус <button class="modal-close" id="closeStatus">✕</button></h2>
         <p class="modal__desc">Выберите статус — его увидят все контакты в реальном времени.</p>
         <div class="status-picker">
             <div class="status-option" data-status="online"><span class="status-option__dot"></span>В сети</div>
@@ -185,19 +154,12 @@
     </div>
 </div>
 
-<!-- ============ МОДАЛКА ГРУППЫ ============ -->
 <div class="modal-overlay" id="groupModal" role="dialog" aria-modal="true">
     <div class="modal">
-        <h2>👥 Новая группа <button class="modal-close" id="closeGroup" aria-label="Закрыть">✕</button></h2>
-        <p class="modal__desc">Выберите контакты для группы. Все сообщения <strong>E2E-зашифрованы</strong>.</p>
-        <div class="field">
-            <label for="groupName">Название группы</label>
-            <input type="text" id="groupName" placeholder="например, Работа" maxlength="40">
-        </div>
-        <div class="field">
-            <label>Участники</label>
-            <div class="member-list" id="groupMembers"></div>
-        </div>
+        <h2>👥 Новая группа <button class="modal-close" id="closeGroup">✕</button></h2>
+        <p class="modal__desc">Выберите контакты для группы.</p>
+        <div class="field"><label for="groupName">Название группы</label><input type="text" id="groupName" maxlength="40"></div>
+        <div class="field"><label>Участники</label><div class="member-list" id="groupMembers"></div></div>
         <div class="modal-actions">
             <button class="btn btn--secondary" id="cancelGroup">Отмена</button>
             <button class="btn btn--primary" id="createGroup">Создать группу</button>
@@ -205,34 +167,27 @@
     </div>
 </div>
 
-<!-- ============ МОДАЛКА ПОИСКА ============ -->
 <div class="modal-overlay" id="addUserModal" role="dialog" aria-modal="true">
     <div class="modal">
-        <h2>🆔 Найти по коду дружбы <button class="modal-close" id="closeAddUser" aria-label="Закрыть">✕</button></h2>
-        <p class="modal__desc">Введите <strong>10-символьный код дружбы</strong>. Поиск <strong>мгновенный</strong> — даже если офлайн.</p>
-
+        <h2>🆔 Найти по коду дружбы <button class="modal-close" id="closeAddUser">✕</button></h2>
+        <p class="modal__desc">Введите <strong>10-символьный код дружбы</strong>.</p>
         <div class="net-status" id="netStatus">
             <span class="net-status__dot"></span>
             <span id="netStatusText">Подключение к серверу...</span>
         </div>
-
         <div class="code-input-wrap">
-            <input type="text" class="code-input" id="addUserCode" placeholder="Введите код дружбы..." maxlength="10" autocomplete="off" spellcheck="false">
+            <input type="text" class="code-input" id="addUserCode" placeholder="Введите код дружбы..." maxlength="10" autocomplete="off">
             <span class="code-input-hint" id="codeCounter">0/10</span>
         </div>
-
-        <div class="auth-error" id="addUserError" role="alert"></div>
+        <div class="auth-error" id="addUserError"></div>
         <button class="btn btn--primary" id="btnSearchCode">🔍 Найти и создать чат</button>
-
         <div class="searching-indicator" id="searchingIndicator">
             <div class="searching-indicator__spinner"></div>
-            <span>Поиск в каталоге...</span>
+            <span>Поиск...</span>
         </div>
         <div class="p2p-connect-status" id="p2pConnectStatus">
-            <span>🔗</span>
-            <span id="p2pConnectText">P2P соединение...</span>
+            <span>🔗</span><span id="p2pConnectText">P2P соединение...</span>
         </div>
-
         <div class="found-user-card" id="foundUserCard">
             <div class="avatar" id="foundUserAvatar" style="width:44px;height:44px;">?</div>
             <div class="found-user-card__info">
@@ -241,15 +196,10 @@
             </div>
             <button id="btnStartChat">💬 Открыть чат</button>
         </div>
-
-        <div class="modal-actions">
-            <button class="btn btn--secondary" id="cancelAddUser">Закрыть</button>
-        </div>
+        <div class="modal-actions"><button class="btn btn--secondary" id="cancelAddUser">Закрыть</button></div>
     </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-
-<script src="script.js" defer></script>
 </body>
 </html>
